@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { RoomManager } from './roomManager.js';
-import { LocationInfo, RoomSettings } from './types.js';
+import { LocationInfo, PackId, RoomSettings } from './types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -119,6 +119,26 @@ io.on('connection', (socket) => {
 
   socket.on('host:updateSettings', (patch: Partial<RoomSettings>) => {
     const room = rooms.updateSettings(socket.id, patch);
+    if (room) broadcastRoom(room.code);
+  });
+
+  socket.on('host:rollCountry', () => {
+    const room = rooms.rollCountry(socket.id);
+    if (room) broadcastRoom(room.code);
+  });
+
+  socket.on('host:applyPack', (payload: { packId: PackId }) => {
+    const room = rooms.applyPack(socket.id, payload?.packId);
+    if (room) broadcastRoom(room.code);
+  });
+
+  socket.on('host:fillBingoRandom', () => {
+    const room = rooms.fillBingoRandom(socket.id);
+    if (room) broadcastRoom(room.code);
+  });
+
+  socket.on('host:trimBingoTargets', () => {
+    const room = rooms.trimBingoTargets(socket.id);
     if (room) broadcastRoom(room.code);
   });
 

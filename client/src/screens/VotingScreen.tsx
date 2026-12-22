@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { RoomState, ThemeMode } from '../types';
 import { formatTimeSec } from '../lib/location';
+import { getActiveRuleBadges } from '../lib/geoCatalog';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { WorldPinMap } from '../components/WorldPinMap';
@@ -72,7 +73,7 @@ export function VotingScreen({
 
   const targetIndex = room.targets.findIndex((t) => t.id === target.id);
   const isLastSlide = room.currentSlideIndex + 1 >= room.slides.length;
-  const hasMoreRounds = room.settings.mode === 'rounds' && room.currentRoundIndex + 1 < room.targets.length;
+  const ruleBadges = getActiveRuleBadges(room.settings);
 
   const hasCoords =
     typeof submission.location.lat === 'number' && typeof submission.location.lng === 'number';
@@ -88,25 +89,34 @@ export function VotingScreen({
     room.settings.anonymousVoting && !room.slideRevealed
       ? 'Раскрыть автора'
       : isLastSlide
-        ? hasMoreRounds
-          ? 'Следующий раунд'
-          : 'К итогам'
+        ? 'К итогам'
         : 'Следующий кадр';
 
   return (
     <div className="app-bg px-4 py-5 sm:px-6">
       <div className="app-container mx-auto space-y-4">
-        {/* Top Clean Header Bar */}
+        {/* Top Header */}
         <header className="glass-panel px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
             <span
               className={`px-3 py-1 rounded-full text-xs font-bold shrink-0 ${
                 isDark ? 'bg-amber-400/15 text-amber-300' : 'bg-blue-50 text-blue-700'
               }`}
             >
-              Цель {targetIndex + 1} из {room.targets.length}
+              {room.settings.mode === 'bingo'
+                ? `Клетка #${targetIndex + 1}`
+                : `Цель ${targetIndex + 1} из ${room.targets.length}`}
             </span>
             <h1 className="text-base font-extrabold truncate">{target.text}</h1>
+            {ruleBadges.length > 0 && (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                  isDark ? 'bg-white/[0.07] text-slate-300' : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {ruleBadges.join(' • ')}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
@@ -134,9 +144,8 @@ export function VotingScreen({
           </div>
         </header>
 
-        {/* Clean Unobstructed 2-Column Layout: Photo Left (8 cols) + Unified Judging Panel Right (4 cols) */}
+        {/* Unobstructed 2-Column Layout */}
         <main className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          {/* LEFT (8 cols): Clean Unobstructed Photo Cinema Stage */}
           <section
             className={`lg:col-span-8 relative rounded-[28px] overflow-hidden min-h-[420px] lg:min-h-[560px] flex items-center justify-center ${
               isDark
@@ -156,7 +165,7 @@ export function VotingScreen({
               className="relative z-[1] w-full max-h-[640px] object-contain block"
             />
 
-            {/* Harmonious rounded tag centered at the bottom of the screenshot (Author + Target) */}
+            {/* Centered bottom rounded tag (Author • Target) */}
             <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[90%]">
               <div className="photo-hud rounded-full pl-2 pr-4 py-1.5 flex items-center gap-2.5 shadow-lg">
                 {showAuthor && author ? (
@@ -181,9 +190,7 @@ export function VotingScreen({
             </div>
           </section>
 
-          {/* RIGHT (4 cols): Unified Intuitive Top-to-Bottom Judging Column */}
           <aside className="lg:col-span-4 flex flex-col gap-4 justify-between">
-            {/* 1. Who Found It */}
             <div className="glass-panel p-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 {showAuthor && author ? (
@@ -217,7 +224,6 @@ export function VotingScreen({
               </div>
             </div>
 
-            {/* 2. Where It Was Found (Clean Interactive Map — never covers the screenshot!) */}
             <div className="glass-panel p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wide">
@@ -269,7 +275,6 @@ export function VotingScreen({
               </div>
             </div>
 
-            {/* 3. Clear Voting Action Card */}
             <div className="glass-panel p-4 space-y-3.5 flex-1 flex flex-col justify-between">
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -337,7 +342,6 @@ export function VotingScreen({
                   </div>
                 )}
 
-                {/* Voter Status Pills */}
                 {eligibleVoters.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     {eligibleVoters.map((voter) => {
@@ -361,7 +365,6 @@ export function VotingScreen({
                 )}
               </div>
 
-              {/* Host Navigation Footer */}
               {isHost ? (
                 <div className="pt-3 border-t border-[var(--border)] flex items-center gap-2">
                   {room.currentSlideIndex > 0 && (

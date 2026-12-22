@@ -1,9 +1,11 @@
 import {
+  Check,
   Crown,
   Download,
   ExternalLink,
   Globe,
   Home,
+  LayoutGrid,
   MapPin,
   Medal,
   RotateCcw,
@@ -13,6 +15,7 @@ import {
   Trophy
 } from 'lucide-react';
 import { RoomState, Submission, ThemeMode } from '../types';
+import { getActiveRuleBadges } from '../lib/geoCatalog';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { MapPin as GeoPin, WorldPinMap } from '../components/WorldPinMap';
@@ -48,7 +51,10 @@ export function ResultsScreen({
 
   if (!results) return null;
 
-  const { standings, mvpAwards, submissions, slides } = results;
+  const { standings, mvpAwards, submissions, slides, bingoSize, bingoLockout, bingoBoard } = results;
+  const isBingo = Boolean(bingoBoard && bingoSize);
+  const ruleBadges = getActiveRuleBadges(room.settings);
+
   const winner = standings[0];
   const top3 = standings.slice(0, 3);
   const podiumSlots =
@@ -85,6 +91,9 @@ export function ResultsScreen({
     a.click();
   };
 
+  const boardColsClass =
+    bingoSize === 2 ? 'grid-cols-2' : bingoSize === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3';
+
   return (
     <div className="app-bg px-4 py-5 sm:px-6">
       <div className="app-container mx-auto space-y-5">
@@ -99,8 +108,13 @@ export function ResultsScreen({
               <Trophy className="w-5 h-5" />
             </div>
             <div className="leading-tight">
-              <div className="font-extrabold text-base tracking-tight">Итоги матча</div>
-              <div className="text-xs text-[var(--text-muted)]">Комната #{room.code}</div>
+              <div className="font-extrabold text-base tracking-tight">
+                Итоги матча{isBingo ? ` • Бинго ${bingoSize}×${bingoSize}${bingoLockout ? ' (Захват)' : ''}` : ''}
+              </div>
+              <div className="text-xs text-[var(--text-muted)]">
+                Комната #{room.code}
+                {ruleBadges.length > 0 ? ` • ${ruleBadges.join(' • ')}` : ''}
+              </div>
             </div>
           </div>
 
@@ -131,7 +145,7 @@ export function ResultsScreen({
           </div>
         </header>
 
-        {/* Hero Winner Celebration + Stepped Podium */}
+        {/* Winner Hero + Stepped Podium */}
         <section className="glass-panel p-6 sm:p-7 space-y-6">
           {winner && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[var(--border)]">
@@ -149,45 +163,59 @@ export function ResultsScreen({
                     }`}
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Победитель охоты</span>
+                    <span>{isBingo ? 'Победитель Бинго' : 'Победитель охоты'}</span>
                   </div>
                   <h1 className="text-2xl font-extrabold tracking-tight">
                     {winner.name} — {pluralRu(winner.totalPoints, 'балл', 'балла', 'баллов')}
                   </h1>
                   <div className="text-xs text-[var(--text-muted)]">
-                    {pluralRu(winner.acceptedCount, 'зачёт', 'зачёта', 'зачётов')} •{' '}
+                    {pluralRu(winner.acceptedCount, 'зачёт', 'зачёта', 'зачётов')}
+                    {isBingo && winner.bingoLinesCount > 0
+                      ? ` • ${pluralRu(winner.bingoLinesCount, 'линия', 'линии', 'линий')} (+${winner.bingoLineBonus})`
+                      : ''}
+                    {' • '}
                     {pluralRu(winner.mvpCount, 'награда MVP', 'награды MVP', 'наград MVP')}
                   </div>
                 </div>
               </div>
               <div className="sub-panel px-4 py-2.5 text-xs text-[var(--text-muted)] shrink-0">
-                Подсчёт: <b className="text-[var(--text)]">Зачёт = +1</b> •{' '}
-                <b className="text-[var(--text)]">MVP цели = +1</b>
+                Подсчёт: <b className="text-[var(--text)]">Зачёт = +1</b>
+                {isBingo && (
+                  <>
+                    {' • '}
+                    <b className="text-[var(--text)]">Линия = +2</b>
+                  </>
+                )}
+                {' • '}
+                <b className="text-[var(--text)]">MVP = +1</b>
               </div>
             </div>
           )}
 
-          {/* Stepped Podium */}
           {podiumSlots.length > 0 && (
             <div
               className={`grid grid-cols-1 ${
-                podiumSlots.length === 2 ? 'sm:grid-cols-2 max-w-2xl mx-auto' : 'sm:grid-cols-3'
+                podiumSlots.length === 1
+                  ? 'max-w-xs mx-auto'
+                  : podiumSlots.length === 2
+                    ? 'sm:grid-cols-2 max-w-2xl mx-auto'
+                    : 'sm:grid-cols-3'
               } gap-4 items-end`}
             >
               {podiumSlots.map(({ st, heightClass }) => {
                 const isFirst = st.rank === 1;
                 const badgeStyle =
-                    st.rank === 1
+                  st.rank === 1
+                    ? isDark
+                      ? 'bg-amber-400/20 text-amber-400 border-amber-400/40'
+                      : 'bg-amber-100 text-amber-700 border-amber-300'
+                    : st.rank === 2
                       ? isDark
-                        ? 'bg-amber-400/20 text-amber-400 border-amber-400/40'
-                        : 'bg-amber-100 text-amber-700 border-amber-300'
-                      : st.rank === 2
-                        ? isDark
-                          ? 'bg-slate-400/15 text-slate-300 border-slate-400/30'
-                          : 'bg-slate-100 text-slate-600 border-slate-300'
-                        : isDark
-                          ? 'bg-orange-400/15 text-orange-400 border-orange-400/30'
-                          : 'bg-orange-100 text-orange-700 border-orange-300';
+                        ? 'bg-slate-400/15 text-slate-300 border-slate-400/30'
+                        : 'bg-slate-100 text-slate-600 border-slate-300'
+                      : isDark
+                        ? 'bg-orange-400/15 text-orange-400 border-orange-400/30'
+                        : 'bg-orange-100 text-orange-700 border-orange-300';
 
                 return (
                   <div
@@ -195,8 +223,8 @@ export function ResultsScreen({
                     className={`sub-panel p-5 flex flex-col items-center justify-between text-center gap-3 transition ${heightClass} ${
                       isFirst
                         ? isDark
-                          ? 'ring-2 ring-amber-400/60 bg-gradient-to-b from-amber-400/10 to-transparent'
-                          : 'ring-2 ring-blue-500/40 bg-gradient-to-b from-blue-50 to-white'
+                          ? 'ring-1 ring-amber-400/50 bg-gradient-to-b from-amber-400/10 to-transparent'
+                          : 'ring-1 ring-blue-500/35 bg-gradient-to-b from-blue-50 to-white'
                         : ''
                     }`}
                   >
@@ -217,7 +245,10 @@ export function ResultsScreen({
                     <div className="space-y-1">
                       <div className="font-mono-num text-3xl font-extrabold leading-none">{st.totalPoints}</div>
                       <div className="text-xs text-[var(--text-muted)]">
-                        {pluralRu(st.acceptedCount, 'зачёт', 'зачёта', 'зачётов')} • {st.mvpCount} MVP
+                        {pluralRu(st.acceptedCount, 'зачёт', 'зачёта', 'зачётов')}
+                        {isBingo && st.bingoLinesCount > 0 ? ` • +${st.bingoLineBonus} лин.` : ''}
+                        {' • '}
+                        {st.mvpCount} MVP
                       </div>
                     </div>
                   </div>
@@ -227,7 +258,90 @@ export function ResultsScreen({
           )}
         </section>
 
-        {/* Middle Row: Full Leaderboard + Global World Map */}
+        {/* Final Bingo Board (when played in Bingo mode) */}
+        {isBingo && bingoBoard && (
+          <section className="glass-panel p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold inline-flex items-center gap-2">
+                  <LayoutGrid className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Финальное поле Бинго {bingoSize}×{bingoSize}</span>
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  {bingoLockout
+                    ? 'Зачтённые клетки приносят +1 и складываются в линии (+2). Отклонённые клетки сгорают.'
+                    : 'Показаны игроки, которым засчитали каждую клетку. Собранная линия даёт +2 балла.'}
+                </p>
+              </div>
+            </div>
+
+            <div className={`grid ${boardColsClass} gap-2.5`}>
+              {bingoBoard.map((cell) => {
+                const owner = cell.ownerId ? room.players.find((p) => p.id === cell.ownerId) : null;
+                const acceptedPlayers = cell.acceptedPlayerIds
+                  .map((id) => room.players.find((p) => p.id === id))
+                  .filter(Boolean);
+                const burned = cell.status === 'burned';
+                const accepted = cell.status === 'accepted';
+
+                return (
+                  <div
+                    key={cell.targetId}
+                    className={`rounded-2xl p-3.5 border flex flex-col justify-between gap-2 min-h-[82px] ${
+                      burned
+                        ? isDark
+                          ? 'bg-rose-500/10 border-rose-500/25 opacity-75'
+                          : 'bg-rose-50 border-rose-200 opacity-80'
+                        : cell.inWinningLine
+                          ? isDark
+                            ? 'bg-emerald-500/15 border-emerald-500/40'
+                            : 'bg-emerald-50 border-emerald-300'
+                          : accepted
+                            ? isDark
+                              ? 'bg-white/[0.04] border-white/[0.10]'
+                              : 'bg-white border-slate-200'
+                            : 'sub-panel opacity-60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center -space-x-1">
+                        {bingoLockout && owner ? (
+                          <Avatar name={owner.name} color={owner.avatarColor} size="xs" />
+                        ) : (
+                          acceptedPlayers.slice(0, 4).map((p) => (
+                            <Avatar key={p!.id} name={p!.name} color={p!.avatarColor} size="xs" />
+                          ))
+                        )}
+                        {!owner && acceptedPlayers.length === 0 && (
+                          <span className="text-[11px] font-mono-num text-[var(--text-muted)]">#{cell.index + 1}</span>
+                        )}
+                      </div>
+
+                      {burned ? (
+                        <span className="text-[10.5px] font-bold text-rose-400">Сгорела</span>
+                      ) : cell.inWinningLine ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-500">
+                          Линия +2
+                        </span>
+                      ) : accepted ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      ) : null}
+                    </div>
+
+                    <div
+                      className={`text-xs font-semibold leading-snug line-clamp-2 ${burned ? 'line-through' : ''}`}
+                      title={cell.targetText}
+                    >
+                      {cell.targetText}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Full Leaderboard + Global World Map */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           <section className="lg:col-span-6 glass-panel p-5 space-y-3">
             <h2 className="text-sm font-bold">Полная таблица игроков</h2>
@@ -244,11 +358,17 @@ export function ResultsScreen({
                       {st.name} {st.playerId === playerId ? '(вы)' : ''}
                     </span>
                   </div>
-                  <div className="flex items-center gap-4 shrink-0">
+                  <div className="flex items-center gap-3.5 shrink-0">
                     <span className="inline-flex items-center gap-1 text-[var(--text-muted)]" title="Зачёты">
                       <ThumbsUp className="w-3.5 h-3.5 text-emerald-500" />
                       <b className="font-mono-num text-[var(--text)]">{st.acceptedCount}</b>
                     </span>
+                    {isBingo && (
+                      <span className="inline-flex items-center gap-1 text-[var(--text-muted)]" title="Бонус за линии Бинго">
+                        <LayoutGrid className="w-3.5 h-3.5 text-emerald-400" />
+                        <b className="font-mono-num text-[var(--text)]">+{st.bingoLineBonus}</b>
+                      </span>
+                    )}
                     <span className="inline-flex items-center gap-1 text-[var(--text-muted)]" title="MVP награды">
                       <Crown className="w-3.5 h-3.5 text-amber-400" />
                       <b className="font-mono-num text-[var(--text)]">{st.mvpCount}</b>
@@ -288,7 +408,7 @@ export function ResultsScreen({
           </section>
         </div>
 
-        {/* Gallery of Match Screenshots */}
+        {/* Gallery */}
         <section className="glass-panel p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -317,7 +437,7 @@ export function ResultsScreen({
                   <div
                     key={sub.id}
                     className={`sub-panel overflow-hidden flex flex-col transition hover:-translate-y-0.5 ${
-                      isMvp ? 'ring-2 ring-amber-400/60' : ''
+                      isMvp ? 'ring-1 ring-amber-400/60' : ''
                     }`}
                   >
                     <div className="relative aspect-video bg-black/30 overflow-hidden">

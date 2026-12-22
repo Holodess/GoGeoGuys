@@ -1,7 +1,9 @@
-import { Camera, Check, Globe, Link2, RefreshCw, Upload } from 'lucide-react';
-import { LocationInfo, Player, Submission, TargetItem, ThemeMode } from '../types';
+import { Camera, Check, Globe, Link2, Lock, RefreshCw, Upload } from 'lucide-react';
+import { LocationInfo, Player, RoomSettings, Submission, TargetItem, ThemeMode } from '../types';
 import { Avatar } from './Avatar';
 import { formatTimeSec } from '../lib/location';
+import { getActiveRuleBadges } from '../lib/geoCatalog';
+import { getCompletedLinesForIndices } from '../lib/bingo';
 
 export interface PendingReplaceData {
   targetId: string;
@@ -14,10 +16,13 @@ export interface PendingReplaceData {
 interface FloatingWidgetContentProps {
   theme: ThemeMode;
   remainingSec: number;
+  settings: RoomSettings;
+  playerId: string;
   activeTargets: TargetItem[];
   selectedTargetId: string;
   mySubmissions: Submission[];
   otherPlayers: Player[];
+  allPlayers: Player[];
   allSubmissions: Submission[];
   allTargets: TargetItem[];
   hasStream: boolean;
@@ -37,10 +42,13 @@ interface FloatingWidgetContentProps {
 export function FloatingWidgetContent({
   theme,
   remainingSec,
+  settings,
+  playerId,
   activeTargets,
   selectedTargetId,
   mySubmissions,
   otherPlayers,
+  allPlayers,
   allSubmissions,
   allTargets,
   hasStream,
@@ -57,46 +65,79 @@ export function FloatingWidgetContent({
   onConfirmReplace
 }: FloatingWidgetContentProps) {
   const isDark = theme === 'dark';
+  const isBingo = settings.mode === 'bingo';
+  const isLockout = isBingo && settings.bingoLockout;
+
   const myCapturedMap = new Map(mySubmissions.map((s) => [s.targetId, s]));
   const doneCount = activeTargets.filter((t) => myCapturedMap.has(t.id)).length;
   const activeTargetIds = new Set(activeTargets.map((t) => t.id));
+  const selectedTarget = activeTargets.find((t) => t.id === selectedTargetId);
   const selectedSub = myCapturedMap.get(selectedTargetId);
+
+  const lockoutOwnerByTarget = new Map<string, Submission>();
+  if (isLockout) {
+    for (const sub of allSubmissions) {
+      if (!lockoutOwnerByTarget.has(sub.targetId)) {
+        lockoutOwnerByTarget.set(sub.targetId, sub);
+      }
+    }
+  }
+
+  const myOwnedIndices = new Set<number>();
+  if (isBingo) {
+    activeTargets.forEach((t, idx) => {
+      if (myCapturedMap.has(t.id)) myOwnedIndices.add(idx);
+    });
+  }
+  const completedLines = isBingo ? getCompletedLinesForIndices(settings.bingoSize, myOwnedIndices) : [];
+  const lineCellSet = new Set(completedLines.flat());
+
+  const ruleBadges = getActiveRuleBadges(settings);
+
+  const selectedLockedByOther =
+    isLockout &&
+    Boolean(lockoutOwnerByTarget.get(selectedTargetId)) &&
+    lockoutOwnerByTarget.get(selectedTargetId)?.playerId !== playerId;
+
   const displayCity = ocrBusy
-    ? 'Считываем адрес...'
+    ? 'Считываем адрес…'
     : selectedSub?.location?.city || lastLocation?.city || 'Адрес считает OCR или вставьте ссылку';
+
+  const gridColsClass =
+    settings.bingoSize === 2 ? 'grid-cols-2' : settings.bingoSize === 4 ? 'grid-cols-4' : 'grid-cols-3';
 
   return (
     <div
       data-theme={theme}
-      className={`photo-hud rounded-[26px] p-3.5 space-y-3 relative overflow-hidden w-full ${
+      className={`photo-hud rounded-[26px] p-3.5 space-y-2.5 relative overflow-hidden w-full ${
         isDark ? 'text-slate-100' : 'text-slate-900'
       }`}
     >
       {shutterFlash && <div className="cam-flash absolute inset-0 bg-white pointer-events-none z-30" />}
 
-      {/* Header with live pulsing badge */}
+      {/* Header */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <span
-            className={`w-6 h-6 rounded-full flex items-center justify-center ${
-              isDark ? 'bg-amber-400/20 text-amber-400' : 'btn-primary'
+            className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+              isDark ? 'bg-white/10 text-slate-200' : 'btn-primary'
             }`}
           >
             <Globe className="w-3.5 h-3.5" />
           </span>
           <span className="font-bold text-xs tracking-tight">GoGeoGuys</span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/18 text-emerald-400">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
             ИДЁТ
           </span>
         </div>
 
         <span
-          className={`px-2.5 py-0.5 rounded-full font-mono-num text-xs font-bold ${
+          className={`px-2.5 py-0.5 rounded-full font-mono-num text-xs font-bold shrink-0 ${
             remainingSec <= 60
               ? 'bg-rose-500/20 text-rose-400 border border-rose-400/40'
               : isDark
-                ? 'bg-amber-400/[0.15] text-amber-300 border border-amber-400/30'
+                ? 'bg-white/[0.08] text-slate-100 border border-white/[0.12]'
                 : 'bg-white/90 text-slate-900 border border-slate-200'
           }`}
         >
@@ -104,7 +145,25 @@ export function FloatingWidgetContent({
         </span>
       </div>
 
-      {/* Inline Retake Confirmation (works right inside Floating PiP window!) */}
+      {/* Calm Active Geo / Challenge Reminder (only when non-default) */}
+      {(ruleBadges.length > 0 || completedLines.length > 0) && !pendingReplace && (
+        <div
+          className={`rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] ${
+            isDark ? 'bg-white/[0.05] text-slate-300' : 'bg-slate-100 text-slate-700'
+          }`}
+        >
+          <span className="truncate font-medium">
+            {ruleBadges.length > 0 ? ruleBadges.join(' • ') : `Бинго ${settings.bingoSize}×${settings.bingoSize}`}
+          </span>
+          {completedLines.length > 0 && (
+            <span className="shrink-0 font-mono-num font-bold text-emerald-500">
+              ✓ {completedLines.length} {completedLines.length === 1 ? 'линия' : 'линии'}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Inline Retake Confirmation */}
       {pendingReplace ? (
         <div className="space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-bold">
@@ -140,76 +199,156 @@ export function FloatingWidgetContent({
         </div>
       ) : (
         <>
-          {/* Target Pills */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11.5px]">
-              <span className="font-medium text-[var(--text-muted)]">Текущая цель</span>
-              <span className={`font-semibold ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
-                {doneCount}/{activeTargets.length}
-              </span>
+          {/* Targets: Compact Calm Bingo Mini-Grid OR Classic Pills */}
+          {isBingo ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-[var(--text-muted)] truncate">
+                  {selectedTarget ? selectedTarget.text : 'Выберите клетку'}
+                </span>
+                <span className="font-mono-num font-bold text-emerald-500 shrink-0 ml-2">
+                  {doneCount}/{activeTargets.length}
+                </span>
+              </div>
+
+              <div className={`grid ${gridColsClass} gap-1.5`}>
+                {activeTargets.map((t, idx) => {
+                  const isMine = myCapturedMap.has(t.id);
+                  const lockSub = isLockout ? lockoutOwnerByTarget.get(t.id) : undefined;
+                  const isOtherLocked = Boolean(lockSub && lockSub.playerId !== playerId);
+                  const otherOwner = isOtherLocked ? allPlayers.find((p) => p.id === lockSub?.playerId) : null;
+                  const isSelected = selectedTargetId === t.id;
+                  const inLine = lineCellSet.has(idx);
+
+                  let cellCls = isDark
+                    ? 'bg-white/[0.05] border-white/[0.09] text-slate-200 hover:bg-white/[0.09]'
+                    : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50';
+
+                  if (isMine) {
+                    cellCls = isDark
+                      ? 'bg-emerald-500/[0.15] border-emerald-500/35 text-emerald-200'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-900';
+                  } else if (isOtherLocked) {
+                    cellCls = isDark
+                      ? 'bg-white/[0.03] border-white/[0.06] text-slate-500 opacity-70 cursor-not-allowed'
+                      : 'bg-slate-100 border-slate-200 text-slate-400 opacity-75 cursor-not-allowed';
+                  }
+
+                  const selectedRing =
+                    isSelected && !isOtherLocked
+                      ? isDark
+                        ? ' ring-1.5 ring-amber-400 border-amber-400/70'
+                        : ' ring-1.5 ring-blue-600 border-blue-600'
+                      : '';
+
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      disabled={isOtherLocked}
+                      onClick={() => onSelectTarget(t.id)}
+                      title={isOtherLocked ? `${t.text} (забрал ${otherOwner?.name || 'игрок'})` : t.text}
+                      className={`p-1.5 rounded-xl border text-left transition flex flex-col justify-between min-h-[44px] cursor-pointer ${cellCls}${selectedRing}`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-mono-num opacity-60">{idx + 1}</span>
+                        {isMine && (
+                          <span className="text-emerald-500 inline-flex items-center gap-0.5">
+                            {inLine && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
+                            <Check className="w-3 h-3 stroke-[2.8]" />
+                          </span>
+                        )}
+                        {isOtherLocked && (
+                          <span className="inline-flex items-center gap-0.5">
+                            {otherOwner && <Avatar name={otherOwner.name} color={otherOwner.avatarColor} size="xs" />}
+                            <Lock className="w-2.5 h-2.5 opacity-70" />
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10.5px] font-semibold truncate block">{t.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11.5px]">
+                <span className="font-medium text-[var(--text-muted)]">Текущая цель</span>
+                <span className={`font-semibold font-mono-num ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
+                  {doneCount}/{activeTargets.length}
+                </span>
+              </div>
 
-            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-              {activeTargets.map((t) => {
-                const isDone = myCapturedMap.has(t.id);
-                const isSelected = selectedTargetId === t.id;
-                let pillCls = '';
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                {activeTargets.map((t) => {
+                  const isDone = myCapturedMap.has(t.id);
+                  const isSelected = selectedTargetId === t.id;
+                  let pillCls = '';
 
-                if (isDone) {
-                  pillCls = isDark
-                    ? 'bg-emerald-500/[0.20] text-emerald-300 border border-emerald-400/40'
-                    : 'bg-emerald-500 text-white border border-emerald-400';
-                } else if (isSelected) {
-                  pillCls = isDark
-                    ? 'bg-amber-400 text-slate-950 font-semibold border border-amber-300'
-                    : 'bg-blue-600 text-white font-semibold border border-blue-500';
-                } else {
-                  pillCls = isDark
-                    ? 'bg-white/[0.08] text-slate-200 border border-white/[0.12] hover:bg-white/[0.14]'
-                    : 'bg-[#eef2f7] text-slate-700 border border-slate-200 hover:bg-slate-200/80';
-                }
+                  if (isDone) {
+                    pillCls = isDark
+                      ? 'bg-emerald-500/[0.18] text-emerald-300 border border-emerald-400/35'
+                      : 'bg-emerald-500 text-white border border-emerald-400';
+                  } else if (isSelected) {
+                    pillCls = isDark
+                      ? 'bg-amber-400 text-slate-950 font-semibold border border-amber-300'
+                      : 'bg-blue-600 text-white font-semibold border border-blue-500';
+                  } else {
+                    pillCls = isDark
+                      ? 'bg-white/[0.07] text-slate-200 border border-white/[0.11] hover:bg-white/[0.12]'
+                      : 'bg-[#eef2f7] text-slate-700 border border-slate-200 hover:bg-slate-200/80';
+                  }
 
-                const ring =
-                  isSelected && isDone
-                    ? isDark
-                      ? ' ring-2 ring-amber-400'
-                      : ' ring-2 ring-blue-500 ring-offset-1'
-                    : '';
+                  const ring =
+                    isSelected && isDone
+                      ? isDark
+                        ? ' ring-1 ring-amber-400'
+                        : ' ring-1 ring-blue-500 ring-offset-1'
+                      : '';
 
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => onSelectTarget(t.id)}
-                    className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition ${pillCls}${ring}`}
-                    title={t.text}
-                  >
-                    {isDone && (
-                      <span
-                        className={`w-3.5 h-3.5 rounded-full inline-flex items-center justify-center ${
-                          isDark ? 'bg-emerald-400 text-slate-950' : 'bg-white text-emerald-600'
-                        }`}
-                      >
-                        <Check className="w-2.5 h-2.5 stroke-[3]" />
-                      </span>
-                    )}
-                    <span>{t.shortLabel}</span>
-                  </button>
-                );
-              })}
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onSelectTarget(t.id)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition ${pillCls}${ring}`}
+                      title={t.text}
+                    >
+                      {isDone && (
+                        <span
+                          className={`w-3.5 h-3.5 rounded-full inline-flex items-center justify-center ${
+                            isDark ? 'bg-emerald-400 text-slate-950' : 'bg-white text-emerald-600'
+                          }`}
+                        >
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
+                      )}
+                      <span>{t.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Primary Action: Bind Tab (Step 3 right inside widget!) OR Capture Frame */}
-          <div className="space-y-1.5">
+          {/* Primary Action */}
+          <div className="space-y-1">
             {hasStream ? (
               <button
                 type="button"
+                disabled={selectedLockedByOther}
                 onClick={onCaptureClick}
                 className="btn-primary w-full py-2.5 px-4 text-[12.5px] inline-flex items-center justify-center gap-2"
               >
                 <Camera className="w-4 h-4" />
-                <span>{selectedSub ? 'Переснять кадр' : 'Снять кадр'}</span>
+                <span>
+                  {selectedLockedByOther
+                    ? 'Клетка занята — выберите другую'
+                    : selectedSub
+                      ? 'Переснять кадр'
+                      : 'Снять кадр'}
+                </span>
               </button>
             ) : (
               <button
@@ -221,22 +360,16 @@ export function FloatingWidgetContent({
                 <span>Привязать вкладку Maps</span>
               </button>
             )}
-
-            <div className="text-center text-[11px] text-[var(--text-muted)]">
-              {hasStream
-                ? 'Снимок сохранится сразу, цель переключится сама'
-                : 'Откройте Google Maps и нажмите кнопку выше'}
-            </div>
           </div>
 
           {/* OCR Location & Quick Link Paste */}
           <div
             className={`rounded-2xl p-2 flex items-center justify-between gap-2 ${
-              isDark ? 'bg-white/[0.05] border border-white/[0.08]' : 'bg-[#f1f5f9] border border-slate-200/80'
+              isDark ? 'bg-white/[0.04] border border-white/[0.08]' : 'bg-[#f1f5f9] border border-slate-200/80'
             }`}
           >
             <div className="min-w-0 leading-tight pl-1">
-              <div className="text-[11.5px] font-medium flex items-center gap-1.5 truncate">
+              <div className="text-[11px] font-medium flex items-center gap-1.5 truncate">
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
                     ocrBusy
@@ -254,7 +387,7 @@ export function FloatingWidgetContent({
                 type="button"
                 onClick={onPasteLinkClick}
                 className="btn-glass px-2.5 py-1 text-[11px] inline-flex items-center gap-1"
-                title="Вставить ссылку из Google Maps для 100% точного пина"
+                title="Вставить ссылку из Google Maps для точного пина"
               >
                 <Link2 className="w-3 h-3" />
                 <span>Ссылка</span>
@@ -270,20 +403,20 @@ export function FloatingWidgetContent({
             </div>
           </div>
 
-          {/* Integrated Live Friends Status */}
-          <div className={`pt-2 border-t space-y-1.5 ${isDark ? 'border-white/[0.10]' : 'border-slate-300/60'}`}>
-            <div className="text-[11px] font-semibold text-[var(--text-muted)]">Друзья в реальном времени</div>
+          {/* Live Friends */}
+          <div className={`pt-2 border-t space-y-1.5 ${isDark ? 'border-white/[0.08]' : 'border-slate-300/60'}`}>
+            <div className="text-[11px] font-semibold text-[var(--text-muted)]">Друзья</div>
             {otherPlayers.length === 0 ? (
               <div className="text-[11px] text-[var(--text-muted)]">Вы пока один в комнате</div>
             ) : (
-              <div className="space-y-1 max-h-24 overflow-y-auto pr-0.5">
+              <div className="space-y-1 max-h-20 overflow-y-auto pr-0.5">
                 {otherPlayers.map((p) => {
                   const pCount = allSubmissions.filter(
                     (s) => s.playerId === p.id && activeTargetIds.has(s.targetId)
                   ).length;
                   const currentT = allTargets.find((t) => t.id === p.activeTargetId);
                   const statusText = p.finishedHunt
-                    ? 'всё нашёл!'
+                    ? 'всё нашёл'
                     : currentT
                       ? `ищет ${currentT.shortLabel}`
                       : 'в поиске';
@@ -298,9 +431,9 @@ export function FloatingWidgetContent({
                       <span
                         className={`font-mono-num font-bold shrink-0 px-2 py-0.5 rounded-full text-[10.5px] ${
                           p.finishedHunt
-                            ? 'bg-emerald-500/20 text-emerald-400'
+                            ? 'bg-emerald-500/15 text-emerald-500'
                             : isDark
-                              ? 'bg-white/[0.10] text-slate-200'
+                              ? 'bg-white/[0.08] text-slate-300'
                               : 'bg-white text-slate-700 border border-slate-200'
                         }`}
                       >

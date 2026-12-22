@@ -1,13 +1,24 @@
-export type GameMode = 'list' | 'rounds';
+export type GameMode = 'list' | 'bingo';
+export type BingoSize = 2 | 3 | 4;
+export type GeoScope = 'world' | 'country' | 'region';
+export type GeoRegion = 'europe' | 'asia' | 'americas' | 'cis';
+export type PackId = 'classic' | 'cars' | 'animals' | 'city' | 'hardcore' | 'cis';
 export type RoomPhase = 'lobby' | 'hunting' | 'voting' | 'results';
 export type ThemeMode = 'dark' | 'light';
 
 export interface RoomSettings {
   mode: GameMode;
+  bingoSize: BingoSize;
+  bingoLockout: boolean;
   timerMinutes: number;
   fastFinishEnabled: boolean;
   fastFinishMinutes: number;
   anonymousVoting: boolean;
+  geoScope: GeoScope;
+  geoRegion: GeoRegion;
+  geoCountryCode: string | null;
+  challengeNoCapitals: boolean;
+  challengeUniqueCountries: boolean;
 }
 
 export interface TargetItem {
@@ -67,6 +78,9 @@ export interface PlayerStanding {
   name: string;
   avatarColor: string;
   acceptedCount: number;
+  bingoLinesCount: number;
+  bingoLineBonus: number;
+  bingoLines: number[][];
   mvpCount: number;
   totalPoints: number;
   avgElapsedSec: number;
@@ -82,11 +96,25 @@ export interface TargetMvpAward {
   mvpVotes: number;
 }
 
+export interface BingoCellResult {
+  index: number;
+  targetId: string;
+  targetText: string;
+  shortLabel: string;
+  ownerId: string | null;
+  status: 'empty' | 'accepted' | 'burned';
+  acceptedPlayerIds: string[];
+  inWinningLine: boolean;
+}
+
 export interface RoomResults {
   standings: PlayerStanding[];
   mvpAwards: TargetMvpAward[];
   submissions: Submission[];
   slides: SlideVoteState[];
+  bingoSize?: BingoSize;
+  bingoLockout?: boolean;
+  bingoBoard?: BingoCellResult[];
 }
 
 export interface RoomState {
@@ -97,7 +125,6 @@ export interface RoomState {
   players: Player[];
   targets: TargetItem[];
   ideas: IdeaItem[];
-  currentRoundIndex: number;
   huntStartedAt: number | null;
   huntEndsAt: number | null;
   fastFinishTriggeredBy: string | null;

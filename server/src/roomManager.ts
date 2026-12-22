@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import {
+  BingoCellResult,
+  BingoSize,
   IdeaItem,
   LocationInfo,
+  PackId,
   Player,
   PlayerStanding,
   RoomResults,
@@ -12,7 +15,8 @@ import {
   TargetItem,
   TargetMvpAward
 } from './types.js';
-import { makeShortLabel, TARGETS_BANK } from './targetsBank.js';
+import { isValidPackId, makeShortLabel, TARGET_PACKS, TARGETS_BANK } from './targetsBank.js';
+import { isValidCountryCode, pickRandomCountryCode } from './geoCatalog.js';
 
 const AVATAR_GRADIENTS = [
   'linear-gradient(135deg, #38BDF8, #2563EB)',
@@ -29,6 +33,40 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function uid(): string {
   return crypto.randomBytes(6).toString('hex');
+}
+
+function shuffle<T>(arr: T[]): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+export function getBingoWinningLines(size: BingoSize): number[][] {
+  const lines: number[][] = [];
+  // Rows
+  for (let r = 0; r < size; r++) {
+    const row: number[] = [];
+    for (let c = 0; c < size; c++) row.push(r * size + c);
+    lines.push(row);
+  }
+  // Columns
+  for (let c = 0; c < size; c++) {
+    const col: number[] = [];
+    for (let r = 0; r < size; r++) col.push(r * size + c);
+    lines.push(col);
+  }
+  // Main diagonal
+  const d1: number[] = [];
+  const d2: number[] = [];
+  for (let i = 0; i < size; i++) {
+    d1.push(i * size + i);
+    d2.push(i * size + (size - 1 - i));
+  }
+  lines.push(d1, d2);
+  return lines;
 }
 
 function generateRoomCode(existing: Set<string>): string {
@@ -84,15 +122,21 @@ export class RoomManager {
       phase: 'lobby',
       settings: {
         mode: 'list',
+        bingoSize: 3,
+        bingoLockout: false,
         timerMinutes: 10,
-        fastFinishEnabled: true,
+        fastFinishEnabled: false,
         fastFinishMinutes: 2,
-        anonymousVoting: false
+        anonymousVoting: false,
+        geoScope: 'world',
+        geoRegion: 'europe',
+        geoCountryCode: 'JP',
+        challengeNoCapitals: false,
+        challengeUniqueCountries: false
       },
       players: [host],
       targets: defaultTargets,
       ideas: [],
-      currentRoundIndex: 0,
       huntStartedAt: null,
       huntEndsAt: null,
       fastFinishTriggeredBy: null,
@@ -121,7 +165,6 @@ export class RoomManager {
     const room = this.rooms.get(code);
     if (!room) return { error: 'Комната с таким кодом не найдена' };
 
-    // Reconnect by existing playerId if valid
     if (existingPlayerId) {
       const existing = room.players.find((p) => p.id === existingPlayerId);
       if (existing) {
@@ -140,10 +183,7 @@ export class RoomManager {
 
     const playerId = uid();
     const color = avatarColor || AVATAR_GRADIENTS[room.players.length % AVATAR_GRADIENTS.length];
-    const activeTargetId =
-      room.phase === 'hunting'
-        ? this.getActiveTargets(room)[0]?.id ?? null
-        : null;
+    const activeTargetId = room.phase === 'hunting' ? room.targets[0]?.id ?? null : null;
 
     const player: Player = {
       id: playerId,
@@ -188,7 +228,6 @@ export class RoomManager {
       player.connected = false;
     }
 
-    // Reassign host if needed
     const connectedPlayers = room.players.filter((p) => p.connected);
     if (connectedPlayers.length === 0) {
       if (room.phase === 'lobby') {
@@ -208,14 +247,6 @@ export class RoomManager {
     return { room, removed: false };
   }
 
-  getActiveTargets(room: RoomState): TargetItem[] {
-    if (room.settings.mode === 'rounds') {
-      const t = room.targets[room.currentRoundIndex];
-      return t ? [t] : [];
-    }
-    return room.targets;
-  }
-
   toggleReady(socketId: string): RoomState | null {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.phase !== 'lobby') return null;
@@ -229,7 +260,11 @@ export class RoomManager {
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
 
     const s = ctx.room.settings;
-    if (patch.mode === 'list' || patch.mode === 'rounds') s.mode = patch.mode;
+    if (patch.mode === 'list' || patch.mode === 'bingo') s.mode = patch.mode;
+    if (patch.bingoSize === 2 || patch.bingoSize === 3 || patch.bingoSize === 4) {
+      s.bingoSize = patch.bingoSize;
+    }
+    if (typeof patch.bingoLockout === 'boolean') s.bingoLockout = patch.bingoLockout;
     if (typeof patch.timerMinutes === 'number' && Number.isFinite(patch.timerMinutes)) {
       s.timerMinutes = Math.max(1, Math.min(60, Math.round(patch.timerMinutes)));
     }
@@ -238,7 +273,92 @@ export class RoomManager {
       s.fastFinishMinutes = Math.max(1, Math.min(15, Math.round(patch.fastFinishMinutes)));
     }
     if (typeof patch.anonymousVoting === 'boolean') s.anonymousVoting = patch.anonymousVoting;
+    if (patch.geoScope === 'world' || patch.geoScope === 'country' || patch.geoScope === 'region') {
+      s.geoScope = patch.geoScope;
+      if (patch.geoScope === 'country' && !isValidCountryCode(s.geoCountryCode)) {
+        s.geoCountryCode = pickRandomCountryCode();
+      }
+      if (patch.geoScope === 'country') {
+        s.challengeUniqueCountries = false;
+      }
+    }
+    if (
+      patch.geoRegion === 'europe' ||
+      patch.geoRegion === 'asia' ||
+      patch.geoRegion === 'americas' ||
+      patch.geoRegion === 'cis'
+    ) {
+      s.geoRegion = patch.geoRegion;
+    }
+    if (patch.geoCountryCode !== undefined && isValidCountryCode(patch.geoCountryCode)) {
+      s.geoCountryCode = patch.geoCountryCode;
+    }
+    if (typeof patch.challengeNoCapitals === 'boolean') {
+      s.challengeNoCapitals = patch.challengeNoCapitals;
+    }
+    if (typeof patch.challengeUniqueCountries === 'boolean') {
+      s.challengeUniqueCountries = s.geoScope === 'country' ? false : patch.challengeUniqueCountries;
+    }
 
+    ctx.room.lastActivityAt = Date.now();
+    return ctx.room;
+  }
+
+  rollCountry(socketId: string): RoomState | null {
+    const ctx = this.getBySocket(socketId);
+    if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
+    const s = ctx.room.settings;
+    s.geoScope = 'country';
+    s.geoCountryCode = pickRandomCountryCode(s.geoCountryCode);
+    s.challengeUniqueCountries = false;
+    ctx.room.lastActivityAt = Date.now();
+    return ctx.room;
+  }
+
+  applyPack(socketId: string, packId: PackId): RoomState | null {
+    const ctx = this.getBySocket(socketId);
+    if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
+    if (!isValidPackId(packId)) return null;
+
+    const s = ctx.room.settings;
+    const count = s.mode === 'bingo' ? s.bingoSize * s.bingoSize : 5;
+    const pool = shuffle(TARGET_PACKS[packId]);
+    ctx.room.targets = pool.slice(0, count).map((item) => ({
+      id: uid(),
+      text: item.text,
+      shortLabel: item.shortLabel
+    }));
+    ctx.room.lastActivityAt = Date.now();
+    return ctx.room;
+  }
+
+  fillBingoRandom(socketId: string): RoomState | null {
+    const ctx = this.getBySocket(socketId);
+    if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
+
+    const needed = ctx.room.settings.bingoSize * ctx.room.settings.bingoSize;
+    if (ctx.room.targets.length >= needed) return ctx.room;
+
+    const existing = new Set(ctx.room.targets.map((t) => t.text.toLowerCase()));
+    const candidates = shuffle(TARGETS_BANK.filter((b) => !existing.has(b.text.toLowerCase())));
+
+    for (const item of candidates) {
+      if (ctx.room.targets.length >= needed) break;
+      ctx.room.targets.push({
+        id: uid(),
+        text: item.text,
+        shortLabel: item.shortLabel
+      });
+    }
+    ctx.room.lastActivityAt = Date.now();
+    return ctx.room;
+  }
+
+  trimBingoTargets(socketId: string): RoomState | null {
+    const ctx = this.getBySocket(socketId);
+    if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
+    const needed = ctx.room.settings.bingoSize * ctx.room.settings.bingoSize;
+    ctx.room.targets = ctx.room.targets.slice(0, needed);
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
   }
@@ -333,10 +453,19 @@ export class RoomManager {
     const ctx = this.getBySocket(socketId);
     if (!ctx) return { error: 'Нет подключения к комнате' };
     if (ctx.room.hostId !== ctx.player.id) return { error: 'Запустить игру может только хост' };
-    if (ctx.room.targets.length === 0) return { error: 'Добавьте хотя бы одну цель' };
 
     const room = ctx.room;
-    room.currentRoundIndex = 0;
+    if (room.settings.mode === 'bingo') {
+      const needed = room.settings.bingoSize * room.settings.bingoSize;
+      if (room.targets.length !== needed) {
+        return {
+          error: `Для поля Бинго ${room.settings.bingoSize}×${room.settings.bingoSize} нужно ровно ${needed} целей (сейчас ${room.targets.length})`
+        };
+      }
+    } else if (room.targets.length === 0) {
+      return { error: 'Добавьте хотя бы одну цель' };
+    }
+
     room.submissions = [];
     room.slides = [];
     room.currentSlideIndex = 0;
@@ -354,7 +483,7 @@ export class RoomManager {
     room.huntEndsAt = now + room.settings.timerMinutes * 60_000;
     room.fastFinishTriggeredBy = null;
 
-    const firstTarget = this.getActiveTargets(room)[0]?.id ?? null;
+    const firstTarget = room.targets[0]?.id ?? null;
     for (const p of room.players) {
       p.finishedHunt = false;
       p.activeTargetId = firstTarget;
@@ -378,13 +507,26 @@ export class RoomManager {
     if (!ctx || ctx.room.phase !== 'hunting') return { error: 'Фаза поиска не активна' };
 
     const { room, player } = ctx;
-    const activeTargets = this.getActiveTargets(room);
-    if (!activeTargets.some((t) => t.id === payload.targetId)) {
-      return { error: 'Эта цель не активна в текущем раунде' };
+    const target = room.targets.find((t) => t.id === payload.targetId);
+    if (!target) {
+      return { error: 'Эта цель не найдена в списке' };
     }
 
     if (!payload.imageDataUrl.startsWith('data:image/') || payload.imageDataUrl.length > 950_000) {
       return { error: 'Скриншот слишком большой или неверный формат' };
+    }
+
+    const isLockout = room.settings.mode === 'bingo' && room.settings.bingoLockout;
+    if (isLockout) {
+      const takenByOther = room.submissions.find(
+        (s) => s.targetId === payload.targetId && s.playerId !== player.id
+      );
+      if (takenByOther) {
+        const owner = room.players.find((p) => p.id === takenByOther.playerId);
+        return {
+          error: `Клетку «${target.shortLabel}» уже забрал ${owner?.name || 'другой игрок'}`
+        };
+      }
     }
 
     const now = Date.now();
@@ -401,6 +543,7 @@ export class RoomManager {
     const existingIdx = room.submissions.findIndex(
       (s) => s.playerId === player.id && s.targetId === payload.targetId
     );
+    const isFreshCapture = existingIdx < 0;
 
     const sub: Submission = {
       id: existingIdx >= 0 ? room.submissions[existingIdx].id : uid(),
@@ -418,36 +561,49 @@ export class RoomManager {
       room.submissions.push(sub);
     }
 
-    // Auto-select next uncaptured target for this player
-    const playerCapturedIds = new Set(
-      room.submissions.filter((s) => s.playerId === player.id).map((s) => s.targetId)
+    // Auto-select next open target for this player
+    const blockedIds = new Set(
+      isLockout
+        ? room.submissions.map((s) => s.targetId)
+        : room.submissions.filter((s) => s.playerId === player.id).map((s) => s.targetId)
     );
-    const nextRemaining = activeTargets.find((t) => !playerCapturedIds.has(t.id));
+    const nextRemaining = room.targets.find((t) => !blockedIds.has(t.id));
     if (nextRemaining) {
       player.activeTargetId = nextRemaining.id;
     }
 
     let notice: string | undefined;
 
-    // Check if player captured ALL active targets
-    const completedAll = activeTargets.every((t) => playerCapturedIds.has(t.id));
-    if (completedAll) {
-      player.finishedHunt = true;
-      if (
-        room.settings.fastFinishEnabled &&
-        !room.fastFinishTriggeredBy &&
-        room.huntEndsAt
-      ) {
-        const shortenedEnd = now + room.settings.fastFinishMinutes * 60_000;
-        if (shortenedEnd < room.huntEndsAt) {
-          room.huntEndsAt = shortenedEnd;
-          room.fastFinishTriggeredBy = player.name;
-          notice = `${player.name} уже нашёл всё! Таймер сокращён до ${room.settings.fastFinishMinutes} мин.`;
+    if (isLockout) {
+      if (isFreshCapture) {
+        notice = `${player.name} забрал клетку «${target.shortLabel}»`;
+      }
+      // If all cells on Lockout board are claimed -> end hunt immediately!
+      const claimedTargetIds = new Set(room.submissions.map((s) => s.targetId));
+      if (room.targets.every((t) => claimedTargetIds.has(t.id))) {
+        notice = 'Все клетки Бинго захвачены! Переходим к оценке.';
+        this.enterVotingPhase(room);
+        room.lastActivityAt = now;
+        return { room, notice };
+      }
+    } else {
+      const playerCapturedIds = new Set(
+        room.submissions.filter((s) => s.playerId === player.id).map((s) => s.targetId)
+      );
+      const completedAll = room.targets.every((t) => playerCapturedIds.has(t.id));
+      if (completedAll) {
+        player.finishedHunt = true;
+        if (room.settings.fastFinishEnabled && !room.fastFinishTriggeredBy && room.huntEndsAt) {
+          const shortenedEnd = now + room.settings.fastFinishMinutes * 60_000;
+          if (shortenedEnd < room.huntEndsAt) {
+            room.huntEndsAt = shortenedEnd;
+            room.fastFinishTriggeredBy = player.name;
+            notice = `${player.name} уже нашёл всё! Таймер сокращён до ${room.settings.fastFinishMinutes} мин.`;
+          }
         }
       }
     }
 
-    // If all connected players finished, move to voting
     const connected = room.players.filter((p) => p.connected);
     if (connected.length > 0 && connected.every((p) => p.finishedHunt)) {
       this.enterVotingPhase(room);
@@ -471,13 +627,11 @@ export class RoomManager {
     } else if (
       room.settings.fastFinishEnabled &&
       !room.fastFinishTriggeredBy &&
-      room.huntEndsAt
+      room.huntEndsAt &&
+      !(room.settings.mode === 'bingo' && room.settings.bingoLockout)
     ) {
-      const activeTargets = this.getActiveTargets(room);
-      const capturedCount = room.submissions.filter(
-        (s) => s.playerId === player.id && activeTargets.some((t) => t.id === s.targetId)
-      ).length;
-      if (capturedCount >= activeTargets.length) {
+      const capturedCount = room.submissions.filter((s) => s.playerId === player.id).length;
+      if (capturedCount >= room.targets.length) {
         const shortenedEnd = now + room.settings.fastFinishMinutes * 60_000;
         if (shortenedEnd < room.huntEndsAt) {
           room.huntEndsAt = shortenedEnd;
@@ -499,14 +653,10 @@ export class RoomManager {
   }
 
   private enterVotingPhase(room: RoomState): void {
-    const activeTargets = this.getActiveTargets(room);
-    const activeTargetIds = new Set(activeTargets.map((t) => t.id));
-
-    // Build slides grouped by target order
     const newSlides: SlideVoteState[] = [];
-    for (const t of activeTargets) {
+    for (const t of room.targets) {
       const subsForTarget = room.submissions
-        .filter((s) => s.targetId === t.id && activeTargetIds.has(s.targetId))
+        .filter((s) => s.targetId === t.id)
         .sort((a, b) => a.capturedAt - b.capturedAt);
 
       for (const sub of subsForTarget) {
@@ -521,24 +671,13 @@ export class RoomManager {
       }
     }
 
-    if (room.settings.mode === 'rounds') {
-      // Keep previous rounds' slides and append new slides for this round
-      const startIdx = room.slides.length;
-      room.slides.push(...newSlides);
-      if (newSlides.length === 0) {
-        this.advanceAfterVoting(room);
-        return;
-      }
-      room.currentSlideIndex = startIdx;
-    } else {
-      room.slides = newSlides;
-      if (newSlides.length === 0) {
-        this.finalizeResults(room);
-        return;
-      }
-      room.currentSlideIndex = 0;
+    room.slides = newSlides;
+    if (newSlides.length === 0) {
+      this.finalizeResults(room);
+      return;
     }
 
+    room.currentSlideIndex = 0;
     room.phase = 'voting';
     room.slideRevealed = !room.settings.anonymousVoting;
     room.huntEndsAt = null;
@@ -550,7 +689,7 @@ export class RoomManager {
     if (!ctx || ctx.room.phase !== 'voting') return null;
     const slide = ctx.room.slides.find((s) => s.slideId === slideId);
     if (!slide) return null;
-    if (slide.playerId === ctx.player.id) return null; // cannot vote for self
+    if (slide.playerId === ctx.player.id) return null;
 
     if (value === null) {
       delete slide.votes[ctx.player.id];
@@ -558,7 +697,6 @@ export class RoomManager {
       slide.votes[ctx.player.id] = value;
     }
 
-    // If anonymous mode and all eligible connected voters voted, auto-reveal author
     const eligible = ctx.room.players.filter((p) => p.connected && p.id !== slide.playerId);
     if (
       ctx.room.settings.anonymousVoting &&
@@ -577,10 +715,9 @@ export class RoomManager {
     if (!ctx || ctx.room.phase !== 'voting') return null;
     const slide = ctx.room.slides.find((s) => s.slideId === slideId);
     if (!slide) return null;
-    if (slide.playerId === ctx.player.id) return null; // cannot MVP self
+    if (slide.playerId === ctx.player.id) return null;
 
     const alreadyVotedThis = slide.mvpVoters.includes(ctx.player.id);
-    // Remove player's MVP vote from all slides of the SAME target (1 MVP per target per voter)
     for (const s of ctx.room.slides) {
       if (s.targetId === slide.targetId) {
         s.mvpVoters = s.mvpVoters.filter((id) => id !== ctx.player.id);
@@ -588,7 +725,6 @@ export class RoomManager {
     }
     if (!alreadyVotedThis) {
       slide.mvpVoters.push(ctx.player.id);
-      // Also auto-cast 'up' if they hadn't voted yet
       if (!slide.votes[ctx.player.id]) {
         slide.votes[ctx.player.id] = 'up';
       }
@@ -611,7 +747,6 @@ export class RoomManager {
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'voting') return null;
     const room = ctx.room;
 
-    // If anonymous voting and not yet revealed, first click reveals author
     if (room.settings.anonymousVoting && !room.slideRevealed) {
       room.slideRevealed = true;
       room.lastActivityAt = Date.now();
@@ -625,7 +760,7 @@ export class RoomManager {
       return room;
     }
 
-    this.advanceAfterVoting(room);
+    this.finalizeResults(room);
     return room;
   }
 
@@ -641,36 +776,46 @@ export class RoomManager {
     return room;
   }
 
-  private advanceAfterVoting(room: RoomState): void {
-    if (room.settings.mode === 'rounds' && room.currentRoundIndex + 1 < room.targets.length) {
-      room.currentRoundIndex += 1;
-      this.beginHuntPhase(room);
-      return;
-    }
-    this.finalizeResults(room);
-  }
-
   private finalizeResults(room: RoomState): void {
     const soloMode = room.players.length <= 1;
     const stats = new Map<
       string,
-      { accepted: number; mvp: number; elapsedSum: number; subCount: number }
+      {
+        accepted: number;
+        bingoLines: number[][];
+        mvp: number;
+        elapsedSum: number;
+        subCount: number;
+        acceptedTargetIds: Set<string>;
+      }
     >();
 
     for (const p of room.players) {
-      stats.set(p.id, { accepted: 0, mvp: 0, elapsedSum: 0, subCount: 0 });
+      stats.set(p.id, {
+        accepted: 0,
+        bingoLines: [],
+        mvp: 0,
+        elapsedSum: 0,
+        subCount: 0,
+        acceptedTargetIds: new Set()
+      });
     }
 
-    // Count accepted submissions (thumbs up >= thumbs down && up > 0, or soloMode)
+    const slideAccepted = new Map<string, boolean>();
     for (const slide of room.slides) {
       const vals = Object.values(slide.votes);
       const ups = vals.filter((v) => v === 'up').length;
       const downs = vals.filter((v) => v === 'down').length;
       const accepted = soloMode ? true : ups > 0 && ups >= downs;
+      slideAccepted.set(slide.submissionId, accepted);
+
       const st = stats.get(slide.playerId);
       const sub = room.submissions.find((s) => s.id === slide.submissionId);
       if (st) {
-        if (accepted) st.accepted += 1;
+        if (accepted) {
+          st.accepted += 1;
+          st.acceptedTargetIds.add(slide.targetId);
+        }
         if (sub) {
           st.elapsedSum += sub.elapsedSec;
           st.subCount += 1;
@@ -678,7 +823,63 @@ export class RoomManager {
       }
     }
 
-    // Determine MVP award per target (most mvpVoters > 0)
+    // Bingo completed lines (+2 per accepted line!)
+    let bingoBoard: BingoCellResult[] | undefined;
+    if (room.settings.mode === 'bingo') {
+      const size = room.settings.bingoSize;
+      const winningLines = getBingoWinningLines(size);
+      const winningCellIndices = new Set<number>();
+
+      for (const p of room.players) {
+        const st = stats.get(p.id);
+        if (!st) continue;
+        const acceptedIdxSet = new Set<number>();
+        room.targets.slice(0, size * size).forEach((t, idx) => {
+          if (st.acceptedTargetIds.has(t.id)) acceptedIdxSet.add(idx);
+        });
+        for (const line of winningLines) {
+          if (line.every((cellIdx) => acceptedIdxSet.has(cellIdx))) {
+            st.bingoLines.push(line);
+            line.forEach((cellIdx) => winningCellIndices.add(cellIdx));
+          }
+        }
+      }
+
+      bingoBoard = room.targets.slice(0, size * size).map((t, idx) => {
+        const subs = room.submissions.filter((s) => s.targetId === t.id);
+        const acceptedPlayerIds = subs
+          .filter((s) => slideAccepted.get(s.id))
+          .map((s) => s.playerId);
+
+        if (room.settings.bingoLockout) {
+          const single = subs[0];
+          const isAcc = single ? Boolean(slideAccepted.get(single.id)) : false;
+          return {
+            index: idx,
+            targetId: t.id,
+            targetText: t.text,
+            shortLabel: t.shortLabel,
+            ownerId: single ? single.playerId : null,
+            status: !single ? 'empty' : isAcc ? 'accepted' : 'burned',
+            acceptedPlayerIds,
+            inWinningLine: isAcc && winningCellIndices.has(idx)
+          };
+        }
+
+        return {
+          index: idx,
+          targetId: t.id,
+          targetText: t.text,
+          shortLabel: t.shortLabel,
+          ownerId: acceptedPlayerIds[0] ?? null,
+          status: acceptedPlayerIds.length > 0 ? 'accepted' : subs.length > 0 ? 'burned' : 'empty',
+          acceptedPlayerIds,
+          inWinningLine: acceptedPlayerIds.length > 0 && winningCellIndices.has(idx)
+        };
+      });
+    }
+
+    // MVP award per target
     const mvpAwards: TargetMvpAward[] = [];
     for (const target of room.targets) {
       const slidesForTarget = room.slides.filter((s) => s.targetId === target.id);
@@ -707,13 +908,25 @@ export class RoomManager {
 
     const standings: PlayerStanding[] = room.players
       .map((p) => {
-        const st = stats.get(p.id) || { accepted: 0, mvp: 0, elapsedSum: 0, subCount: 0 };
-        const totalPoints = st.accepted + st.mvp;
+        const st = stats.get(p.id) || {
+          accepted: 0,
+          bingoLines: [],
+          mvp: 0,
+          elapsedSum: 0,
+          subCount: 0,
+          acceptedTargetIds: new Set<string>()
+        };
+        const bingoLinesCount = st.bingoLines.length;
+        const bingoLineBonus = bingoLinesCount * 2;
+        const totalPoints = st.accepted + bingoLineBonus + st.mvp;
         return {
           playerId: p.id,
           name: p.name,
           avatarColor: p.avatarColor,
           acceptedCount: st.accepted,
+          bingoLinesCount,
+          bingoLineBonus,
+          bingoLines: st.bingoLines,
           mvpCount: st.mvp,
           totalPoints,
           avgElapsedSec: st.subCount > 0 ? Math.round(st.elapsedSum / st.subCount) : 9999,
@@ -722,6 +935,7 @@ export class RoomManager {
       })
       .sort((a, b) => {
         if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
+        if (b.bingoLinesCount !== a.bingoLinesCount) return b.bingoLinesCount - a.bingoLinesCount;
         if (b.mvpCount !== a.mvpCount) return b.mvpCount - a.mvpCount;
         if (b.acceptedCount !== a.acceptedCount) return b.acceptedCount - a.acceptedCount;
         return a.avgElapsedSec - b.avgElapsedSec;
@@ -735,7 +949,14 @@ export class RoomManager {
       standings,
       mvpAwards,
       submissions: room.submissions,
-      slides: room.slides
+      slides: room.slides,
+      ...(room.settings.mode === 'bingo'
+        ? {
+            bingoSize: room.settings.bingoSize,
+            bingoLockout: room.settings.bingoLockout,
+            bingoBoard
+          }
+        : {})
     };
 
     room.results = results;
@@ -749,7 +970,6 @@ export class RoomManager {
     const room = ctx.room;
 
     room.phase = 'lobby';
-    room.currentRoundIndex = 0;
     room.huntStartedAt = null;
     room.huntEndsAt = null;
     room.fastFinishTriggeredBy = null;
@@ -759,7 +979,6 @@ export class RoomManager {
     room.slideRevealed = false;
     room.results = null;
 
-    // Keep any player whose socket is still active in the Socket.IO room OR marked connected
     for (const p of room.players) {
       if (activeSocketIds && activeSocketIds.has(p.socketId)) {
         p.connected = true;

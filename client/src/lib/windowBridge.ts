@@ -8,10 +8,14 @@ let mapsTabRef: Window | null = null;
 let pipWinRef: Window | null = null;
 let pipMountEl: HTMLElement | null = null;
 
-export function openGoogleMapsTab(): void {
-  const url = 'https://www.google.com/maps/@25.0,15.0,3z';
+export function openGoogleMapsTab(center?: { lat: number; lng: number; zoom: number }): void {
+  const lat = center?.lat ?? 25.0;
+  const lng = center?.lng ?? 15.0;
+  const zoom = center?.zoom ?? 3;
+  const url = `https://www.google.com/maps/@${lat},${lng},${zoom}z`;
   try {
     if (mapsTabRef && !mapsTabRef.closed) {
+      mapsTabRef.location.href = url;
       mapsTabRef.focus();
       return;
     }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, BellRing } from 'lucide-react';
 import { socket } from './lib/socket';
-import { AVATAR_GRADIENTS, LocationInfo, RoomPhase, RoomSettings, RoomState, ThemeMode } from './types';
+import { AVATAR_GRADIENTS, LocationInfo, PackId, RoomPhase, RoomSettings, RoomState, ThemeMode } from './types';
 import { closeOpenedMapsTab, closePipWindow, getPipWindow, playChime } from './lib/windowBridge';
 import { HomeScreen } from './screens/HomeScreen';
 import { LobbyScreen } from './screens/LobbyScreen';
@@ -48,15 +48,20 @@ export function App() {
   }, [playerId]);
 
   useEffect(() => {
+    document.documentElement.classList.add('theme-switching');
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem(STORAGE_THEME, theme);
+    void document.documentElement.offsetHeight;
+    const raf = requestAnimationFrame(() => {
+      document.documentElement.classList.remove('theme-switching');
+    });
+    return () => cancelAnimationFrame(raf);
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Auto-return user from Google Maps when hunting -> voting!
   useEffect(() => {
     const prev = prevPhaseRef.current;
     const curr = room?.phase ?? null;
@@ -82,7 +87,6 @@ export function App() {
     }
   }, [room?.phase]);
 
-  // Socket event listeners + self-healing rejoin if ever dropped from room.players
   useEffect(() => {
     const attemptSessionRejoin = (forceCode?: string) => {
       if (rejoinInFlightRef.current) return;
@@ -125,7 +129,6 @@ export function App() {
       setRoom(nextRoom);
       setError(null);
 
-      // Self-heal: if our playerId is missing from room.players or marked disconnected (e.g. after returnToLobby), rejoin immediately!
       const myPid = playerIdRef.current;
       if (myPid) {
         const meInRoom = nextRoom.players.find((p) => p.id === myPid);
@@ -245,7 +248,6 @@ export function App() {
     window.focus();
   };
 
-  // Floating PiP "Search Ended -> Return to Game" portal banner
   const pipEndedPortal =
     pipReturnMount &&
     createPortal(
@@ -306,6 +308,10 @@ export function App() {
         onLeave={handleLeave}
         onToggleReady={() => socket.emit('player:toggleReady')}
         onUpdateSettings={(patch: Partial<RoomSettings>) => socket.emit('host:updateSettings', patch)}
+        onRollCountry={() => socket.emit('host:rollCountry')}
+        onApplyPack={(packId: PackId) => socket.emit('host:applyPack', { packId })}
+        onFillBingoRandom={() => socket.emit('host:fillBingoRandom')}
+        onTrimBingoTargets={() => socket.emit('host:trimBingoTargets')}
         onAddTarget={(text: string) => socket.emit('host:addTarget', { text })}
         onAddRandomTarget={() => socket.emit('host:addRandomTarget')}
         onRemoveTarget={(targetId: string) => socket.emit('host:removeTarget', { targetId })}

@@ -9,6 +9,7 @@ import {
   Flag,
   Globe,
   Link2,
+  Lock,
   MapPin,
   PictureInPicture2,
   RefreshCw,
@@ -24,6 +25,8 @@ import {
   parseMapsUrl,
   reverseGeocode
 } from '../lib/location';
+import { getActiveRuleBadges, getGeoLabel, getMapsCenterForSettings } from '../lib/geoCatalog';
+import { getCompletedLinesForIndices } from '../lib/bingo';
 import { getPipWindow, openGoogleMapsTab, playCountdownBeep, setPipWindow } from '../lib/windowBridge';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -65,14 +68,11 @@ export function HuntScreen({
   const isDark = theme === 'dark';
   const isHost = room.hostId === playerId;
   const me = room.players.find((p) => p.id === playerId);
+  const { settings } = room;
+  const isBingo = settings.mode === 'bingo';
+  const isLockout = isBingo && settings.bingoLockout;
 
-  const activeTargets = useMemo(() => {
-    if (room.settings.mode === 'rounds') {
-      const t = room.targets[room.currentRoundIndex];
-      return t ? [t] : [];
-    }
-    return room.targets;
-  }, [room.settings.mode, room.targets, room.currentRoundIndex]);
+  const activeTargets = room.targets;
 
   const mySubmissions = useMemo(
     () => room.submissions.filter((s) => s.playerId === playerId),
@@ -81,10 +81,30 @@ export function HuntScreen({
 
   const mySubMap = useMemo(() => new Map(mySubmissions.map((s) => [s.targetId, s])), [mySubmissions]);
 
+  const lockoutOwnerByTarget = useMemo(() => {
+    const map = new Map<string, typeof room.submissions[number]>();
+    if (!isLockout) return map;
+    for (const sub of room.submissions) {
+      if (!map.has(sub.targetId)) map.set(sub.targetId, sub);
+    }
+    return map;
+  }, [isLockout, room.submissions]);
+
+  const myCompletedLines = useMemo(() => {
+    if (!isBingo) return [];
+    const owned = new Set<number>();
+    activeTargets.forEach((t, idx) => {
+      if (mySubMap.has(t.id)) owned.add(idx);
+    });
+    return getCompletedLinesForIndices(settings.bingoSize, owned);
+  }, [isBingo, activeTargets, mySubMap, settings.bingoSize]);
+
+  const lineCellSet = useMemo(() => new Set(myCompletedLines.flat()), [myCompletedLines]);
+
   const [selectedTargetId, setSelectedTargetId] = useState<string>(
     () => me?.activeTargetId || activeTargets[0]?.id || ''
   );
-  const [remainingSec, setRemainingSec] = useState<number>(room.settings.timerMinutes * 60);
+  const [remainingSec, setRemainingSec] = useState<number>(settings.timerMinutes * 60);
   const [openedMaps, setOpenedMaps] = useState(false);
   const [hasStream, setHasStream] = useState(false);
   const [showManualTools, setShowManualTools] = useState(false);
@@ -96,7 +116,6 @@ export function HuntScreen({
   const [pipContainer, setPipContainer] = useState<HTMLElement | null>(() => getPipWindow().mount);
   const [pendingReplace, setPendingReplace] = useState<PendingReplaceData | null>(null);
 
-  // 3-2-1-СТАРТ launch overlay when the hunt freshly begins
   const [countdownNum, setCountdownNum] = useState<number | 'GO' | null>(() => {
     if (room.huntStartedAt && Date.now() - room.huntStartedAt < 4500) {
       return 3;
@@ -108,7 +127,6 @@ export function HuntScreen({
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Trigger 3-2-1-GO countdown with pleasant beeps on fresh hunt start
   useEffect(() => {
     if (!room.huntStartedAt || Date.now() - room.huntStartedAt > 4500) return;
     setCountdownNum(3);
@@ -136,16 +154,26 @@ export function HuntScreen({
     };
   }, [room.huntStartedAt]);
 
-  // Sync selectedTargetId when round changes
+  // Keep selectedTargetId valid (and auto-skip if locked by another player in Lockout)
   useEffect(() => {
-    if (!activeTargets.some((t) => t.id === selectedTargetId)) {
-      const firstId = activeTargets[0]?.id || '';
-      setSelectedTargetId(firstId);
-      if (firstId) onSetActiveTarget(firstId);
-    }
-  }, [activeTargets, selectedTargetId, onSetActiveTarget]);
+    const lockedByOther =
+      isLockout &&
+      Boolean(lockoutOwnerByTarget.get(selectedTargetId)) &&
+      lockoutOwnerByTarget.get(selectedTargetId)?.playerId !== playerId;
 
-  // Live countdown timer
+    if (!activeTargets.some((t) => t.id === selectedTargetId) || lockedByOther) {
+      const nextOpen = activeTargets.find((t) => {
+        if (isLockout) return !lockoutOwnerByTarget.has(t.id);
+        return !mySubMap.has(t.id);
+      });
+      const fallback = nextOpen || activeTargets[0];
+      if (fallback && fallback.id !== selectedTargetId) {
+        setSelectedTargetId(fallback.id);
+        onSetActiveTarget(fallback.id);
+      }
+    }
+  }, [activeTargets, selectedTargetId, isLockout, lockoutOwnerByTarget, playerId, mySubMap, onSetActiveTarget]);
+
   useEffect(() => {
     const update = () => {
       if (!room.huntEndsAt) {
@@ -174,26 +202,33 @@ export function HuntScreen({
 
   const handleSelectTarget = useCallback(
     (targetId: string) => {
+      if (isLockout) {
+        const owner = lockoutOwnerByTarget.get(targetId);
+        if (owner && owner.playerId !== playerId) return;
+      }
       setSelectedTargetId(targetId);
       onSetActiveTarget(targetId);
     },
-    [onSetActiveTarget]
+    [isLockout, lockoutOwnerByTarget, playerId, onSetActiveTarget]
   );
 
-  // Submit photo AND automatically advance to next uncaptured target!
   const finalizeSubmit = useCallback(
     (targetId: string, imageDataUrl: string, location: LocationInfo) => {
       onSubmitPhoto({ targetId, imageDataUrl, location });
       setLastLocation(location);
       showTempStatus(location.city ? `Кадр сохранён (${location.city})` : 'Кадр сохранён!');
 
-      const nextUncaptured = activeTargets.find((t) => t.id !== targetId && !mySubMap.has(t.id));
-      if (nextUncaptured) {
-        setSelectedTargetId(nextUncaptured.id);
-        onSetActiveTarget(nextUncaptured.id);
+      const nextOpen = activeTargets.find((t) => {
+        if (t.id === targetId) return false;
+        if (isLockout) return !lockoutOwnerByTarget.has(t.id);
+        return !mySubMap.has(t.id);
+      });
+      if (nextOpen) {
+        setSelectedTargetId(nextOpen.id);
+        onSetActiveTarget(nextOpen.id);
       }
     },
-    [onSubmitPhoto, showTempStatus, activeTargets, mySubMap, onSetActiveTarget]
+    [onSubmitPhoto, showTempStatus, activeTargets, isLockout, lockoutOwnerByTarget, mySubMap, onSetActiveTarget]
   );
 
   const processCapturedFrame = useCallback(
@@ -204,6 +239,13 @@ export function HuntScreen({
     ) => {
       const targetId = targetIdOverride || selectedTargetId || activeTargets[0]?.id;
       if (!targetId) return;
+      if (isLockout) {
+        const owner = lockoutOwnerByTarget.get(targetId);
+        if (owner && owner.playerId !== playerId) {
+          showTempStatus('Эту клетку уже забрал другой игрок — выберите свободную');
+          return;
+        }
+      }
       const target = activeTargets.find((t) => t.id === targetId);
       const existing = mySubMap.get(targetId);
 
@@ -237,13 +279,13 @@ export function HuntScreen({
 
       finalizeSubmit(targetId, finalImageDataUrl, detectedLoc);
     },
-    [selectedTargetId, activeTargets, mySubMap, finalizeSubmit]
+    [selectedTargetId, activeTargets, isLockout, lockoutOwnerByTarget, playerId, mySubMap, showTempStatus, finalizeSubmit]
   );
 
   const handleOpenMaps = useCallback(() => {
-    openGoogleMapsTab();
+    openGoogleMapsTab(getMapsCenterForSettings(settings));
     setOpenedMaps(true);
-  }, []);
+  }, [settings]);
 
   const bindScreenStream = useCallback(async () => {
     try {
@@ -288,7 +330,6 @@ export function HuntScreen({
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, rawCanvas.width, rawCanvas.height);
 
-    // Full clean frame (no awkward partial cropping!)
     const webp = await compressToWebP(rawCanvas, 1280, { cropGoogleMapsChrome: false });
     await processCapturedFrame(webp, rawCanvas);
   }, [bindScreenStream, processCapturedFrame]);
@@ -356,7 +397,6 @@ export function HuntScreen({
     await processCapturedFrame(webp, null);
   };
 
-  // Global Ctrl+V inside main window
   useEffect(() => {
     const onPaste = async (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
@@ -388,7 +428,6 @@ export function HuntScreen({
     return () => window.removeEventListener('paste', onPaste);
   }, [processCapturedFrame, applyMapsUrlToCurrent]);
 
-  // Step 1: Open Floating Document Picture-in-Picture Widget FIRST (so it stays with you when you open Maps!)
   const openFloatingPiP = useCallback(async () => {
     if (!window.documentPictureInPicture) {
       showTempStatus('Плавающий виджет поддерживается в Chrome и Edge. Используйте виджет справа.');
@@ -396,8 +435,8 @@ export function HuntScreen({
     }
 
     try {
-      const w = 356;
-      const h = 400;
+      const w = isBingo && settings.bingoSize === 4 ? 388 : 358;
+      const h = isBingo ? 470 : 410;
       const pipWin = await window.documentPictureInPicture.requestWindow({ width: w, height: h });
 
       try {
@@ -405,7 +444,7 @@ export function HuntScreen({
         const top = Math.max(0, window.screen.availHeight - h - 24);
         pipWin.moveTo(left, top);
       } catch {
-        // browser manages default position
+        // browser manages position
       }
 
       Array.from(document.styleSheets).forEach((sheet) => {
@@ -444,7 +483,7 @@ export function HuntScreen({
     } catch {
       showTempStatus('Не удалось открыть плавающее окно — используйте виджет на этой странице');
     }
-  }, [isDark, theme, showTempStatus]);
+  }, [isBingo, settings.bingoSize, isDark, theme, showTempStatus]);
 
   useEffect(() => {
     const { win } = getPipWindow();
@@ -456,6 +495,8 @@ export function HuntScreen({
 
   const otherPlayers = room.players.filter((p) => p.id !== playerId && p.connected);
   const doneCount = activeTargets.filter((t) => mySubMap.has(t.id)).length;
+  const ruleBadges = getActiveRuleBadges(settings);
+  const geoLabel = getGeoLabel(settings);
 
   const confirmReplaceNow = useCallback(() => {
     if (pendingReplace) {
@@ -468,10 +509,13 @@ export function HuntScreen({
     <FloatingWidgetContent
       theme={theme}
       remainingSec={remainingSec}
+      settings={settings}
+      playerId={playerId}
       activeTargets={activeTargets}
       selectedTargetId={selectedTargetId}
       mySubmissions={mySubmissions}
       otherPlayers={otherPlayers}
+      allPlayers={room.players}
       allSubmissions={room.submissions}
       allTargets={room.targets}
       hasStream={hasStream}
@@ -489,8 +533,13 @@ export function HuntScreen({
     />
   );
 
-  // Logical zero-bouncing flow: 1. Open Floating Widget -> 2. Open Google Maps -> 3. Click "Привязать вкладку" inside widget!
   const currentStep = !pipContainer ? 1 : !openedMaps ? 2 : !hasStream ? 3 : 4;
+  const gridColsClass =
+    settings.bingoSize === 2
+      ? 'grid-cols-2'
+      : settings.bingoSize === 4
+        ? 'grid-cols-2 sm:grid-cols-4'
+        : 'grid-cols-2 sm:grid-cols-3';
 
   return (
     <div className="app-bg px-4 py-5 sm:px-6">
@@ -502,7 +551,6 @@ export function HuntScreen({
         onChange={handleFileChange}
       />
 
-      {/* 3 - 2 - 1 - СТАРТ Launch Countdown Overlay */}
       {countdownNum !== null && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md">
           <div className="text-center space-y-3">
@@ -521,27 +569,36 @@ export function HuntScreen({
       )}
 
       <div className="app-container mx-auto space-y-5">
-        {/* Top Live Status Header */}
+        {/* Calm Top Status Header */}
         <header className="glass-panel px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
             <div
-              className={`w-9 h-9 rounded-2xl flex items-center justify-center ${
-                isDark ? 'bg-amber-400/15 text-amber-400 border border-amber-400/30' : 'btn-primary'
+              className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${
+                isDark ? 'bg-white/[0.07] text-slate-100 border border-white/[0.10]' : 'btn-primary'
               }`}
             >
               <Globe className="w-4 h-4" />
             </div>
             <div className="leading-tight">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-sm tracking-tight">GoGeoGuys</span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/25">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   ИГРА ИДЁТ
                 </span>
+                {ruleBadges.length > 0 && (
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                      isDark ? 'bg-white/[0.07] text-slate-300' : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {ruleBadges.join(' • ')}
+                  </span>
+                )}
               </div>
               <div className="text-xs text-[var(--text-muted)]">
-                {room.settings.mode === 'rounds'
-                  ? `Раунд ${room.currentRoundIndex + 1} из ${room.targets.length}`
+                {isBingo
+                  ? `Бинго ${settings.bingoSize}×${settings.bingoSize}${isLockout ? ' • Захват клеток' : ''} • #${room.code}`
                   : `Комната #${room.code}`}
               </div>
             </div>
@@ -550,13 +607,13 @@ export function HuntScreen({
           <div
             className={`px-4 py-1.5 rounded-full font-mono-num text-base font-extrabold inline-flex items-center gap-2 ${
               remainingSec <= 60
-                ? 'bg-rose-500/20 text-rose-400 border border-rose-400/40'
+                ? 'bg-rose-500/15 text-rose-400 border border-rose-400/35'
                 : isDark
-                  ? 'bg-[#12151E] text-amber-300 border border-amber-400/30'
-                  : 'bg-blue-50 text-blue-700 border border-blue-200'
+                  ? 'bg-[#12151E] text-slate-100 border border-white/[0.10]'
+                  : 'bg-white text-slate-900 border border-slate-200'
             }`}
           >
-            <Clock className="w-4 h-4" />
+            <Clock className="w-4 h-4 text-[var(--text-muted)]" />
             <span>{formatTimeSec(remainingSec)}</span>
           </div>
 
@@ -579,66 +636,58 @@ export function HuntScreen({
           <div
             className={`px-4 py-2.5 rounded-2xl text-xs font-medium ${
               isDark
-                ? 'bg-amber-400/15 text-amber-200 border border-amber-400/30'
-                : 'bg-blue-50 text-blue-800 border border-blue-200'
+                ? 'bg-white/[0.06] text-slate-100 border border-white/[0.12]'
+                : 'bg-blue-50 text-blue-900 border border-blue-200'
             }`}
           >
             {statusMsg || notice}
           </div>
         )}
 
-        {/* HERO FOCUS: Primary Highlighted 3-Step Launch Card (Unmistakably the #1 thing on screen!) */}
-        <section
-          className={`glass-panel p-6 sm:p-7 space-y-5 ${
-            currentStep < 4
-              ? isDark
-                ? 'ring-2 ring-amber-400/45 bg-gradient-to-br from-amber-400/[0.06] via-[#171B24] to-[#171B24]'
-                : 'ring-2 ring-blue-500/35 bg-gradient-to-br from-blue-50/90 via-white to-white'
-              : ''
-          }`}
-        >
+        {/* CALM, CRYSTAL-CLEAR 3-STEP LAUNCH HERO (Zero loud yellow border overload!) */}
+        <section className="glass-panel p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-2 text-xs font-bold text-emerald-500">
+            <div className="space-y-0.5">
+              <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-500">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span>Таймер уже пошёл — подключайтесь к картам</span>
+                <span>Таймер уже пошёл — подключитесь к Google Картам</span>
               </div>
-              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
-                Как начать поиск за 10 секунд
+              <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
+                {settings.geoScope === 'world'
+                  ? 'Как начать поиск за 10 секунд'
+                  : `Поиск в локации: ${geoLabel}`}
               </h1>
             </div>
             {currentStep === 4 && (
-              <span className="px-4 py-1.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
-                ✓ Всё подключено — можно снимать!
+              <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/25">
+                ✓ Всё подключено — можно снимать
               </span>
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {/* STEP 1: Open Floating Widget FIRST */}
-            <div
-              className={`sub-panel p-4 flex flex-col justify-between gap-4 transition ${
-                currentStep === 1 ? 'ring-2 ring-[var(--accent)]' : ''
-              }`}
-            >
-              <div className="space-y-2">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Step 1 */}
+            <div className="sub-panel p-4 flex flex-col justify-between gap-3.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span
-                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
+                    className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
                       pipContainer
                         ? 'bg-emerald-500 text-white'
-                        : isDark
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-blue-600 text-white'
+                        : currentStep === 1
+                          ? isDark
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-blue-600 text-white'
+                          : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
                     }`}
                   >
-                    {pipContainer ? <Check className="w-4 h-4 stroke-[2.8]" /> : '1'}
+                    {pipContainer ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : '1'}
                   </span>
-                  <span className="text-[11px] font-semibold text-[var(--text-muted)]">Шаг 1</span>
+                  <span className="text-[11px] font-medium text-[var(--text-muted)]">Шаг 1</span>
                 </div>
                 <div className="text-sm font-bold leading-snug">Вынесите плавающий виджет</div>
                 <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                  Окошко GoGeoGuys повиснет поверх браузера и поедет с вами в Google Карты.
+                  Окошко повиснет поверх браузера и поедет с вами в Google Карты.
                 </p>
               </div>
               <button
@@ -651,16 +700,12 @@ export function HuntScreen({
               </button>
             </div>
 
-            {/* STEP 2: Open Google Maps (widget stays on top!) */}
-            <div
-              className={`sub-panel p-4 flex flex-col justify-between gap-4 transition ${
-                currentStep === 2 ? 'ring-2 ring-[var(--accent)]' : ''
-              }`}
-            >
-              <div className="space-y-2">
+            {/* Step 2 */}
+            <div className="sub-panel p-4 flex flex-col justify-between gap-3.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span
-                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
+                    className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
                       openedMaps
                         ? 'bg-emerald-500 text-white'
                         : currentStep === 2
@@ -670,13 +715,15 @@ export function HuntScreen({
                           : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
                     }`}
                   >
-                    {openedMaps ? <Check className="w-4 h-4 stroke-[2.8]" /> : '2'}
+                    {openedMaps ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : '2'}
                   </span>
-                  <span className="text-[11px] font-semibold text-[var(--text-muted)]">Шаг 2</span>
+                  <span className="text-[11px] font-medium text-[var(--text-muted)]">Шаг 2</span>
                 </div>
                 <div className="text-sm font-bold leading-snug">Откройте Google Maps</div>
                 <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                  Откроется карта мира, а виджет уже будет висеть прямо поверх неё — возвращаться сюда не надо.
+                  {settings.geoScope === 'world'
+                    ? 'Откроется карта мира, а виджет останется прямо поверх неё.'
+                    : `Карта сразу откроется на зоне «${geoLabel}» — виджет останется сверху.`}
                 </p>
               </div>
               <button
@@ -684,21 +731,23 @@ export function HuntScreen({
                 onClick={handleOpenMaps}
                 className={`${currentStep === 2 ? 'btn-primary' : 'btn-glass'} w-full py-2.5 px-4 text-xs inline-flex items-center justify-center gap-2`}
               >
-                <span>{openedMaps ? 'Открыть Maps ещё раз' : 'Открыть Google Maps'}</span>
+                <span>
+                  {openedMaps
+                    ? 'Открыть Maps ещё раз'
+                    : settings.geoScope === 'world'
+                      ? 'Открыть Google Maps'
+                      : `Открыть Maps (${geoLabel})`}
+                </span>
                 <ExternalLink className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            {/* STEP 3: Bind tab right inside the widget */}
-            <div
-              className={`sub-panel p-4 flex flex-col justify-between gap-4 transition ${
-                currentStep === 3 ? 'ring-2 ring-[var(--accent)]' : ''
-              }`}
-            >
-              <div className="space-y-2">
+            {/* Step 3 */}
+            <div className="sub-panel p-4 flex flex-col justify-between gap-3.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span
-                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
+                    className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
                       hasStream
                         ? 'bg-emerald-500 text-white'
                         : currentStep === 3
@@ -708,13 +757,13 @@ export function HuntScreen({
                           : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
                     }`}
                   >
-                    {hasStream ? <Check className="w-4 h-4 stroke-[2.8]" /> : '3'}
+                    {hasStream ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : '3'}
                   </span>
-                  <span className="text-[11px] font-semibold text-[var(--text-muted)]">Шаг 3</span>
+                  <span className="text-[11px] font-medium text-[var(--text-muted)]">Шаг 3</span>
                 </div>
-                <div className="text-sm font-bold leading-snug">Нажмите «Привязать» в виджете</div>
+                <div className="text-sm font-bold leading-snug">Привяжите вкладку Maps</div>
                 <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                  Выберите вкладку Google Карт в списке → спускайте человечка и щёлкайте цели кнопкой «Снять кадр».
+                  Выберите вкладку Google Карт в списке браузера и снимайте находки кнопкой в виджете.
                 </p>
               </div>
               <button
@@ -729,13 +778,22 @@ export function HuntScreen({
           </div>
         </section>
 
-        {/* SECONDARY AREA: Compact Targets Overview + Embedded Widget Preview / Players */}
+        {/* SECONDARY AREA: Calm Targets/Bingo Board + Widget Preview */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Compact Secondary Target Progress Card */}
-          <section className="lg:col-span-7 glass-panel p-5 space-y-3.5">
+          <section className="lg:col-span-7 glass-panel p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-sm font-bold">Прогресс целей ({doneCount} из {activeTargets.length})</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold">
+                  {isBingo
+                    ? `Поле Бинго ${settings.bingoSize}×${settings.bingoSize} (${doneCount}/${activeTargets.length})`
+                    : `Прогресс целей (${doneCount} из ${activeTargets.length})`}
+                </h2>
+                {isBingo && myCompletedLines.length > 0 && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-500">
+                    ✓ {myCompletedLines.length} {myCompletedLines.length === 1 ? 'линия' : 'линии'} (+
+                    {myCompletedLines.length * 2})
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -749,73 +807,155 @@ export function HuntScreen({
               </button>
             </div>
 
-            <div className="space-y-2">
-              {activeTargets.map((t) => {
-                const sub = mySubMap.get(t.id);
-                const isSelected = selectedTargetId === t.id;
+            {isBingo ? (
+              <div className={`grid ${gridColsClass} gap-2.5`}>
+                {activeTargets.map((t, idx) => {
+                  const sub = mySubMap.get(t.id);
+                  const lockSub = isLockout ? lockoutOwnerByTarget.get(t.id) : undefined;
+                  const isOtherLocked = Boolean(lockSub && lockSub.playerId !== playerId);
+                  const otherOwner = isOtherLocked ? room.players.find((p) => p.id === lockSub?.playerId) : null;
+                  const isSelected = selectedTargetId === t.id && !isOtherLocked;
+                  const inLine = lineCellSet.has(idx);
 
-                return (
-                  <div
-                    key={t.id}
-                    onClick={() => handleSelectTarget(t.id)}
-                    className={`sub-panel px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition ${
-                      isSelected
-                        ? isDark
-                          ? 'ring-1 ring-amber-400/60'
-                          : 'ring-1 ring-blue-500/60'
-                        : ''
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
-                          sub
-                            ? 'bg-emerald-500 text-white'
-                            : isSelected
-                              ? isDark
-                                ? 'bg-amber-400/20 text-amber-400'
-                                : 'bg-blue-50 text-blue-600'
-                              : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
-                        }`}
-                      >
-                        {sub ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : <MapPin className="w-3 h-3" />}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold truncate">{t.text}</div>
+                  return (
+                    <div
+                      key={t.id}
+                      onClick={() => handleSelectTarget(t.id)}
+                      className={`rounded-2xl p-3.5 border flex flex-col justify-between gap-2 min-h-[92px] transition ${
+                        isOtherLocked
+                          ? isDark
+                            ? 'bg-white/[0.025] border-white/[0.06] opacity-65 cursor-not-allowed'
+                            : 'bg-slate-100/80 border-slate-200 opacity-70 cursor-not-allowed'
+                          : sub
+                            ? isDark
+                              ? 'bg-emerald-500/[0.11] border-emerald-500/30 cursor-pointer'
+                              : 'bg-emerald-50/90 border-emerald-300 cursor-pointer'
+                            : 'sub-panel cursor-pointer hover:border-[var(--border-strong)]'
+                      } ${
+                        isSelected
+                          ? isDark
+                            ? 'ring-1 ring-amber-400/80 border-amber-400/60'
+                            : 'ring-1 ring-blue-600 border-blue-600'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono-num font-bold text-[var(--text-muted)]">
+                          {sub ? (
+                            <span className="text-emerald-500 inline-flex items-center gap-1">
+                              <Check className="w-3.5 h-3.5 stroke-[2.8]" />
+                              {inLine ? 'Линия' : 'Снято'}
+                            </span>
+                          ) : isOtherLocked ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              {otherOwner && <Avatar name={otherOwner.name} color={otherOwner.avatarColor} size="xs" />}
+                              <span className="truncate max-w-[80px]">{otherOwner?.name}</span>
+                            </span>
+                          ) : (
+                            `#${idx + 1}`
+                          )}
+                        </span>
+                        {isOtherLocked && <Lock className="w-3 h-3 text-[var(--text-muted)] shrink-0" />}
                         {sub && (
-                          <div className="text-[11px] text-[var(--text-muted)] truncate">
-                            {sub.location.city ? `Найдено: ${sub.location.city}` : 'Кадр снят'}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectTarget(t.id);
+                              if (hasStream) captureFromStream();
+                              else fileInputRef.current?.click();
+                            }}
+                            className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                            title="Переснять кадр"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                          </button>
                         )}
                       </div>
-                    </div>
 
-                    {sub && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="w-14 h-9 rounded-lg overflow-hidden border border-[var(--border)] bg-black/20">
-                          <img src={sub.imageDataUrl} alt={t.text} className="w-full h-full object-cover" />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleSelectTarget(t.id);
-                            if (hasStream) captureFromStream();
-                            else fileInputRef.current?.click();
-                          }}
-                          className="btn-glass p-1.5"
-                          title="Переснять этот кадр"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                        </button>
+                      <div className="text-xs font-semibold leading-snug line-clamp-2" title={t.text}>
+                        {t.text}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
 
-            {/* Quiet Collapsible Fallback for Manual Upload / Maps Link (doesn't distract new players!) */}
+                      {sub?.location.city && (
+                        <div className="text-[11px] text-[var(--text-muted)] truncate inline-flex items-center gap-1">
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{sub.location.city}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {activeTargets.map((t) => {
+                  const sub = mySubMap.get(t.id);
+                  const isSelected = selectedTargetId === t.id;
+
+                  return (
+                    <div
+                      key={t.id}
+                      onClick={() => handleSelectTarget(t.id)}
+                      className={`sub-panel px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition ${
+                        isSelected
+                          ? isDark
+                            ? 'ring-1 ring-amber-400/60'
+                            : 'ring-1 ring-blue-500/60'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                            sub
+                              ? 'bg-emerald-500 text-white'
+                              : isSelected
+                                ? isDark
+                                  ? 'bg-amber-400/20 text-amber-400'
+                                  : 'bg-blue-50 text-blue-600'
+                                : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {sub ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : <MapPin className="w-3 h-3" />}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{t.text}</div>
+                          {sub && (
+                            <div className="text-[11px] text-[var(--text-muted)] truncate">
+                              {sub.location.city ? `Найдено: ${sub.location.city}` : 'Кадр снят'}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {sub && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="w-14 h-9 rounded-lg overflow-hidden border border-[var(--border)] bg-black/20">
+                            <img src={sub.imageDataUrl} alt={t.text} className="w-full h-full object-cover" />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectTarget(t.id);
+                              if (hasStream) captureFromStream();
+                              else fileInputRef.current?.click();
+                            }}
+                            className="btn-glass p-1.5"
+                            title="Переснять этот кадр"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Collapsible Manual Fallback */}
             <div className="pt-2 border-t border-[var(--border)]">
               <button
                 type="button"
@@ -872,7 +1012,7 @@ export function HuntScreen({
             </div>
           </section>
 
-          {/* Right: Live Players & Embedded Widget Preview */}
+          {/* Right: Players & Embedded Widget */}
           <aside className="lg:col-span-5 space-y-4">
             <div className="glass-panel p-4 space-y-2.5">
               <div className="text-xs font-semibold text-[var(--text-muted)]">
