@@ -155,6 +155,30 @@ export function VotingScreen({
               alt={target.text}
               className="relative z-[1] w-full max-h-[640px] object-contain block"
             />
+
+            {/* Harmonious rounded tag centered at the bottom of the screenshot (Author + Target) */}
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[90%]">
+              <div className="photo-hud rounded-full pl-2 pr-4 py-1.5 flex items-center gap-2.5 shadow-lg">
+                {showAuthor && author ? (
+                  <Avatar name={author.name} color={author.avatarColor} size="sm" />
+                ) : (
+                  <div
+                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                      isDark ? 'bg-white/15 text-slate-200' : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    ?
+                  </div>
+                )}
+                <div className="flex items-center gap-2 text-xs min-w-0">
+                  <span className="font-bold shrink-0">
+                    {showAuthor && author ? author.name : 'Секретный игрок'}
+                  </span>
+                  <span className="opacity-40 shrink-0">•</span>
+                  <span className="font-medium truncate">{target.text}</span>
+                </div>
+              </div>
+            </div>
           </section>
 
           {/* RIGHT (4 cols): Unified Intuitive Top-to-Bottom Judging Column */}

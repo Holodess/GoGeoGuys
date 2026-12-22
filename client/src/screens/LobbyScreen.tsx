@@ -221,7 +221,7 @@ export function LobbyScreen({
                   <button
                     type="button"
                     onClick={onAddRandomTarget}
-                    disabled={room.targets.length >= 12}
+                    disabled={room.targets.length >= 50}
                     className="btn-glass px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
@@ -281,7 +281,7 @@ export function LobbyScreen({
                   />
                   <button
                     type="submit"
-                    disabled={!newTarget.trim() || room.targets.length >= 12}
+                    disabled={!newTarget.trim() || room.targets.length >= 50}
                     className="btn-glass px-4 py-2 text-xs inline-flex items-center gap-1.5 shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />

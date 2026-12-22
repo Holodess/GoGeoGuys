@@ -247,7 +247,7 @@ export class RoomManager {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
     const cleaned = text.trim().slice(0, 80);
-    if (!cleaned || ctx.room.targets.length >= 12) return null;
+    if (!cleaned || ctx.room.targets.length >= 50) return null;
 
     ctx.room.targets.push({
       id: uid(),
@@ -261,7 +261,7 @@ export class RoomManager {
   addRandomTarget(socketId: string): RoomState | null {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
-    if (ctx.room.targets.length >= 12) return null;
+    if (ctx.room.targets.length >= 50) return null;
 
     const existingTexts = new Set(ctx.room.targets.map((t) => t.text.toLowerCase()));
     const available = TARGETS_BANK.filter((b) => !existingTexts.has(b.text.toLowerCase()));
@@ -313,7 +313,7 @@ export class RoomManager {
     if (!idea || idea.status !== 'pending') return null;
 
     if (decision === 'accept') {
-      if (ctx.room.targets.length < 12) {
+      if (ctx.room.targets.length < 50) {
         ctx.room.targets.push({
           id: uid(),
           text: idea.text,

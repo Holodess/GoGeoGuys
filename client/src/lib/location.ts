@@ -231,9 +231,94 @@ export async function compressToWebP(
 }
 
 /**
- * Surgical OCR on the exact dark Google Street View address box (located below the white
- * top search bar: x=2.2%..17.5%, y=6.5%..13.5%), inverting white-on-black text to crisp
- * black-on-white for dramatically higher Tesseract accuracy!
+ * Auto-locates the dark translucent Google Street View address card in the top-left corner
+ * regardless of monitor resolution (1080p, 2K 2560x1440, 4K) or browser zoom.
+ */
+function findDarkAddressCardBox(rawCanvas: HTMLCanvasElement): { sx: number; sy: number; sw: number; sh: number } {
+  const w = rawCanvas.width;
+  const h = rawCanvas.height;
+  const scanW = Math.min(w, Math.round(Math.max(460, w * 0.28)));
+  const scanH = Math.min(h, Math.round(Math.max(260, h * 0.24)));
+
+  const tmp = document.createElement('canvas');
+  tmp.width = scanW;
+  tmp.height = scanH;
+  const ctx = tmp.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    return { sx: Math.round(w * 0.02), sy: Math.round(h * 0.05), sw: Math.round(w * 0.16), sh: Math.round(h * 0.07) };
+  }
+  ctx.drawImage(rawCanvas, 0, 0, scanW, scanH, 0, 0, scanW, scanH);
+  const data = ctx.getImageData(0, 0, scanW, scanH).data;
+
+  // Detect horizontal rows that contain a wide dark block (brightness < 48, > 110px wide)
+  const darkRows: { y: number; minX: number; maxX: number }[] = [];
+  for (let y = 4; y < scanH - 4; y += 2) {
+    let runStart = -1;
+    let bestStart = -1;
+    let bestEnd = -1;
+    for (let x = 4; x < scanW - 4; x++) {
+      const idx = (y * scanW + x) * 4;
+      const lum = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
+      const isDark = lum < 52;
+      if (isDark) {
+        if (runStart < 0) runStart = x;
+      } else {
+        if (runStart >= 0 && x - runStart > bestEnd - bestStart) {
+          bestStart = runStart;
+          bestEnd = x;
+        }
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0 && scanW - 4 - runStart > bestEnd - bestStart) {
+      bestStart = runStart;
+      bestEnd = scanW - 4;
+    }
+    if (bestEnd - bestStart >= 110 && bestStart < 80) {
+      darkRows.push({ y, minX: bestStart, maxX: bestEnd });
+    }
+  }
+
+  if (darkRows.length >= 16) {
+    const topY = darkRows[0].y;
+    const botY = darkRows[darkRows.length - 1].y;
+    const boxH = botY - topY;
+    const leftX = darkRows[Math.floor(darkRows.length / 2)].minX;
+    const rightX = darkRows[Math.floor(darkRows.length / 2)].maxX;
+    const boxW = rightX - leftX;
+
+    if (boxH >= 48 && boxW >= 110) {
+      // Trim left back-arrow (~14% of boxW) and right menu icons (~15% of boxW), keep top 52% (Street + City lines)
+      return {
+        sx: Math.round(leftX + boxW * 0.13),
+        sy: Math.round(topY + boxH * 0.06),
+        sw: Math.max(80, Math.round(boxW * 0.72)),
+        sh: Math.max(32, Math.round(boxH * 0.48))
+      };
+    }
+  }
+
+  // Fallback fixed-pixel heuristic (works for standard 1080p/2K Google Maps UI)
+  return {
+    sx: Math.round(Math.min(w * 0.025, 48)),
+    sy: Math.round(Math.min(h * 0.06, 72)),
+    sw: Math.round(Math.min(w * 0.16, 220)),
+    sh: Math.round(Math.min(h * 0.065, 58))
+  };
+}
+
+function isReadableLocationLine(line: string): boolean {
+  const letters = line.match(/[\p{L}]/gu) || [];
+  const totalNonSpace = line.replace(/\s/g, '').length;
+  if (letters.length < 3) return false;
+  if (totalNonSpace > 0 && letters.length / totalNonSpace < 0.55) return false;
+  if (/google|просмотр|улиц|street|view|поиск|другие даты/i.test(line)) return false;
+  return true;
+}
+
+/**
+ * Resolution-independent OCR on Google Street View's dark address box + confidence filter
+ * so unreadable noise is discarded instead of saving gibberish.
  */
 export async function detectLocationFromCanvas(rawCanvas: HTMLCanvasElement): Promise<LocationInfo | null> {
   try {
@@ -241,34 +326,36 @@ export async function detectLocationFromCanvas(rawCanvas: HTMLCanvasElement): Pr
     const h = rawCanvas.height;
     if (w < 300 || h < 200) return null;
 
-    // Exact dark Street View address card region (skipping top white search bar & back arrow)
-    const sx = Math.round(w * 0.022);
-    const sy = Math.round(h * 0.065);
-    const sw = Math.max(160, Math.round(w * 0.165));
-    const sh = Math.max(46, Math.round(h * 0.072));
-
+    const { sx, sy, sw, sh } = findDarkAddressCardBox(rawCanvas);
     const crop = document.createElement('canvas');
     crop.width = sw * 3;
     crop.height = sh * 3;
     const ctx = crop.getContext('2d');
     if (!ctx) return null;
 
-    // Invert dark-card white text into sharp black-on-white for Tesseract
-    ctx.filter = 'grayscale(1) invert(1) contrast(1.8) brightness(1.15)';
+    ctx.filter = 'grayscale(1) invert(1) contrast(2.0) brightness(1.18)';
     ctx.drawImage(rawCanvas, sx, sy, sw, sh, 0, 0, crop.width, crop.height);
 
     const Tesseract = await import('tesseract.js');
     const result = await Tesseract.recognize(crop, 'rus+eng');
+    const confidence = result?.data?.confidence ?? 0;
+    if (confidence < 45) return null;
+
     const lines = (result?.data?.text || '')
       .split('\n')
       .map((l) => l.trim())
-      .filter((l) => l.length >= 2 && !/google|просмотр|улиц|street|view|поиск/i.test(l));
+      .filter(isReadableLocationLine);
 
     if (lines.length === 0) return null;
 
     const line1 = lines[0] || '';
     const line2 = lines[1] || '';
-    return await forwardGeocode(line1, line2);
+    const geo = await forwardGeocode(line1, line2);
+    // Only return if Nominatim actually found real coordinates (prevents saving gibberish text!)
+    if (geo && typeof geo.lat === 'number' && typeof geo.lng === 'number') {
+      return geo;
+    }
+    return null;
   } catch {
     return null;
   }

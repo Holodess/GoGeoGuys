@@ -1,4 +1,4 @@
-import { Camera, Check, Globe, Link2, RefreshCw, Scissors, Upload } from 'lucide-react';
+import { Camera, Check, Globe, Link2, RefreshCw, Upload } from 'lucide-react';
 import { LocationInfo, Player, Submission, TargetItem, ThemeMode } from '../types';
 import { Avatar } from './Avatar';
 import { formatTimeSec } from '../lib/location';
@@ -22,11 +22,9 @@ interface FloatingWidgetContentProps {
   allTargets: TargetItem[];
   hasStream: boolean;
   ocrBusy: boolean;
-  cropHeader: boolean;
   lastLocation: LocationInfo | null;
   shutterFlash: boolean;
   pendingReplace: PendingReplaceData | null;
-  onToggleCropHeader: () => void;
   onSelectTarget: (targetId: string) => void;
   onCaptureClick: () => void;
   onBindStream: () => void;
@@ -47,11 +45,9 @@ export function FloatingWidgetContent({
   allTargets,
   hasStream,
   ocrBusy,
-  cropHeader,
   lastLocation,
   shutterFlash,
   pendingReplace,
-  onToggleCropHeader,
   onSelectTarget,
   onCaptureClick,
   onBindStream,
@@ -67,7 +63,7 @@ export function FloatingWidgetContent({
   const selectedSub = myCapturedMap.get(selectedTargetId);
   const displayCity = ocrBusy
     ? 'Считываем адрес...'
-    : selectedSub?.location?.city || lastLocation?.city || 'Локация определится при снимке';
+    : selectedSub?.location?.city || lastLocation?.city || 'Адрес считает OCR или вставьте ссылку';
 
   return (
     <div
@@ -78,7 +74,7 @@ export function FloatingWidgetContent({
     >
       {shutterFlash && <div className="cam-flash absolute inset-0 bg-white pointer-events-none z-30" />}
 
-      {/* Header */}
+      {/* Header with live pulsing badge */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span
@@ -89,6 +85,10 @@ export function FloatingWidgetContent({
             <Globe className="w-3.5 h-3.5" />
           </span>
           <span className="font-bold text-xs tracking-tight">GoGeoGuys</span>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/18 text-emerald-400">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            ИДЁТ
+          </span>
         </div>
 
         <span
@@ -97,7 +97,7 @@ export function FloatingWidgetContent({
               ? 'bg-rose-500/20 text-rose-400 border border-rose-400/40'
               : isDark
                 ? 'bg-amber-400/[0.15] text-amber-300 border border-amber-400/30'
-                : 'bg-white/90 text-slate-900 border border-white'
+                : 'bg-white/90 text-slate-900 border border-slate-200'
           }`}
         >
           {formatTimeSec(remainingSec)}
@@ -130,18 +130,10 @@ export function FloatingWidgetContent({
           </div>
 
           <div className="grid grid-cols-2 gap-2 pt-0.5">
-            <button
-              type="button"
-              onClick={onCancelReplace}
-              className="btn-glass py-2 px-3 text-xs font-medium"
-            >
+            <button type="button" onClick={onCancelReplace} className="btn-glass py-2 px-3 text-xs font-medium">
               Оставить
             </button>
-            <button
-              type="button"
-              onClick={onConfirmReplace}
-              className="btn-primary py-2 px-3 text-xs font-semibold"
-            >
+            <button type="button" onClick={onConfirmReplace} className="btn-primary py-2 px-3 text-xs font-semibold">
               Заменить
             </button>
           </div>
@@ -157,7 +149,7 @@ export function FloatingWidgetContent({
               </span>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
               {activeTargets.map((t) => {
                 const isDone = myCapturedMap.has(t.id);
                 const isSelected = selectedTargetId === t.id;
@@ -174,7 +166,7 @@ export function FloatingWidgetContent({
                 } else {
                   pillCls = isDark
                     ? 'bg-white/[0.08] text-slate-200 border border-white/[0.12] hover:bg-white/[0.14]'
-                    : 'bg-white/85 text-slate-700 border border-slate-200/80 hover:bg-white';
+                    : 'bg-[#eef2f7] text-slate-700 border border-slate-200 hover:bg-slate-200/80';
                 }
 
                 const ring =
@@ -208,7 +200,7 @@ export function FloatingWidgetContent({
             </div>
           </div>
 
-          {/* Balanced Capture CTA */}
+          {/* Primary Action: Bind Tab (Step 3 right inside widget!) OR Capture Frame */}
           <div className="space-y-1.5">
             {hasStream ? (
               <button
@@ -230,24 +222,17 @@ export function FloatingWidgetContent({
               </button>
             )}
 
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] px-0.5">
-              <span>Клик работает поверх карт</span>
-              <button
-                type="button"
-                onClick={onToggleCropHeader}
-                className="inline-flex items-center gap-1 cursor-pointer hover:text-[var(--text)] transition"
-                title="Автоматически обрезать верхнюю полосу поиска Google Maps со скриншота"
-              >
-                <Scissors className={`w-3 h-3 ${cropHeader ? 'text-emerald-400' : 'opacity-50'}`} />
-                <span>Обрезка UI: {cropHeader ? 'вкл' : 'выкл'}</span>
-              </button>
+            <div className="text-center text-[11px] text-[var(--text-muted)]">
+              {hasStream
+                ? 'Снимок сохранится сразу, цель переключится сама'
+                : 'Откройте Google Maps и нажмите кнопку выше'}
             </div>
           </div>
 
           {/* OCR Location & Quick Link Paste */}
           <div
             className={`rounded-2xl p-2 flex items-center justify-between gap-2 ${
-              isDark ? 'bg-white/[0.05] border border-white/[0.08]' : 'bg-white/75 border border-white'
+              isDark ? 'bg-white/[0.05] border border-white/[0.08]' : 'bg-[#f1f5f9] border border-slate-200/80'
             }`}
           >
             <div className="min-w-0 leading-tight pl-1">
@@ -269,7 +254,7 @@ export function FloatingWidgetContent({
                 type="button"
                 onClick={onPasteLinkClick}
                 className="btn-glass px-2.5 py-1 text-[11px] inline-flex items-center gap-1"
-                title="Вставить ссылку из Google Maps для точного пина"
+                title="Вставить ссылку из Google Maps для 100% точного пина"
               >
                 <Link2 className="w-3 h-3" />
                 <span>Ссылка</span>
@@ -316,7 +301,7 @@ export function FloatingWidgetContent({
                             ? 'bg-emerald-500/20 text-emerald-400'
                             : isDark
                               ? 'bg-white/[0.10] text-slate-200'
-                              : 'bg-white/90 text-slate-700'
+                              : 'bg-white text-slate-700 border border-slate-200'
                         }`}
                       >
                         {pCount}/{activeTargets.length}
