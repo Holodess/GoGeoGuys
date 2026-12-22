@@ -312,8 +312,8 @@ export function App() {
         onApplyPack={(packId: PackId) => socket.emit('host:applyPack', { packId })}
         onFillBingoRandom={() => socket.emit('host:fillBingoRandom')}
         onTrimBingoTargets={() => socket.emit('host:trimBingoTargets')}
-        onAddTarget={(text: string) => socket.emit('host:addTarget', { text })}
-        onAddRandomTarget={() => socket.emit('host:addRandomTarget')}
+        onAddTarget={(text: string, slotIndex?: number) => socket.emit('host:addTarget', { text, slotIndex })}
+        onAddRandomTarget={(slotIndex?: number) => socket.emit('host:addRandomTarget', { slotIndex })}
         onRemoveTarget={(targetId: string) => socket.emit('host:removeTarget', { targetId })}
         onSuggestIdea={(text: string) => socket.emit('player:suggestIdea', { text })}
         onReviewIdea={(ideaId: string, decision: 'accept' | 'reject') =>

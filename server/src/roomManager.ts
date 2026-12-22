@@ -136,6 +136,18 @@ export class RoomManager {
       },
       players: [host],
       targets: defaultTargets,
+      bingoSlots: [
+        defaultTargets[0].id,
+        defaultTargets[1].id,
+        defaultTargets[2].id,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      activePackId: null,
       ideas: [],
       huntStartedAt: null,
       huntEndsAt: null,
@@ -255,6 +267,58 @@ export class RoomManager {
     return ctx.room;
   }
 
+  private syncBingoSlots(room: RoomState): void {
+    const needed = room.settings.bingoSize * room.settings.bingoSize;
+    const validIds = new Set(room.targets.map((t) => t.id));
+    const slots: (string | null)[] = Array.from({ length: needed }, (_, i) => {
+      const id = room.bingoSlots[i] ?? null;
+      return id && validIds.has(id) ? id : null;
+    });
+
+    const placed = new Set(slots.filter((x): x is string => Boolean(x)));
+    for (const t of room.targets) {
+      if (placed.has(t.id)) continue;
+      const emptyIdx = slots.indexOf(null);
+      if (emptyIdx === -1) break;
+      slots[emptyIdx] = t.id;
+      placed.add(t.id);
+    }
+    room.bingoSlots = slots;
+  }
+
+  private placeTargetInBingoSlot(room: RoomState, targetId: string, preferredSlot?: number): void {
+    this.syncBingoSlots(room);
+    if (
+      typeof preferredSlot === 'number' &&
+      Number.isInteger(preferredSlot) &&
+      preferredSlot >= 0 &&
+      preferredSlot < room.bingoSlots.length &&
+      room.bingoSlots[preferredSlot] === null
+    ) {
+      room.bingoSlots[preferredSlot] = targetId;
+      return;
+    }
+    const firstNull = room.bingoSlots.indexOf(null);
+    if (firstNull !== -1 && !room.bingoSlots.includes(targetId)) {
+      room.bingoSlots[firstNull] = targetId;
+    }
+  }
+
+  private pickRandomBankItem(room: RoomState): { text: string; shortLabel: string } {
+    const existingTexts = new Set(room.targets.map((t) => t.text.toLowerCase()));
+    if (room.activePackId && isValidPackId(room.activePackId)) {
+      const packPool = TARGET_PACKS[room.activePackId].filter(
+        (b) => !existingTexts.has(b.text.toLowerCase())
+      );
+      if (packPool.length > 0) {
+        return packPool[Math.floor(Math.random() * packPool.length)];
+      }
+    }
+    const available = TARGETS_BANK.filter((b) => !existingTexts.has(b.text.toLowerCase()));
+    const pool = available.length > 0 ? available : TARGETS_BANK;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
   updateSettings(socketId: string, patch: Partial<RoomSettings>): RoomState | null {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
@@ -300,6 +364,7 @@ export class RoomManager {
       s.challengeUniqueCountries = s.geoScope === 'country' ? false : patch.challengeUniqueCountries;
     }
 
+    this.syncBingoSlots(ctx.room);
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
   }
@@ -323,11 +388,14 @@ export class RoomManager {
     const s = ctx.room.settings;
     const count = s.mode === 'bingo' ? s.bingoSize * s.bingoSize : 5;
     const pool = shuffle(TARGET_PACKS[packId]);
+    ctx.room.activePackId = packId;
     ctx.room.targets = pool.slice(0, count).map((item) => ({
       id: uid(),
       text: item.text,
       shortLabel: item.shortLabel
     }));
+    const needed = s.bingoSize * s.bingoSize;
+    ctx.room.bingoSlots = Array.from({ length: needed }, (_, i) => ctx.room.targets[i]?.id ?? null);
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
   }
@@ -336,19 +404,18 @@ export class RoomManager {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
 
-    const needed = ctx.room.settings.bingoSize * ctx.room.settings.bingoSize;
-    if (ctx.room.targets.length >= needed) return ctx.room;
-
-    const existing = new Set(ctx.room.targets.map((t) => t.text.toLowerCase()));
-    const candidates = shuffle(TARGETS_BANK.filter((b) => !existing.has(b.text.toLowerCase())));
-
-    for (const item of candidates) {
-      if (ctx.room.targets.length >= needed) break;
-      ctx.room.targets.push({
-        id: uid(),
-        text: item.text,
-        shortLabel: item.shortLabel
-      });
+    this.syncBingoSlots(ctx.room);
+    for (let i = 0; i < ctx.room.bingoSlots.length; i++) {
+      if (ctx.room.bingoSlots[i] === null) {
+        const pick = this.pickRandomBankItem(ctx.room);
+        const item: TargetItem = {
+          id: uid(),
+          text: pick.text,
+          shortLabel: pick.shortLabel
+        };
+        ctx.room.targets.push(item);
+        ctx.room.bingoSlots[i] = item.id;
+      }
     }
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
@@ -357,42 +424,43 @@ export class RoomManager {
   trimBingoTargets(socketId: string): RoomState | null {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
-    const needed = ctx.room.settings.bingoSize * ctx.room.settings.bingoSize;
-    ctx.room.targets = ctx.room.targets.slice(0, needed);
+    this.syncBingoSlots(ctx.room);
+    const slotIdSet = new Set(ctx.room.bingoSlots.filter((x): x is string => Boolean(x)));
+    ctx.room.targets = ctx.room.targets.filter((t) => slotIdSet.has(t.id));
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
   }
 
-  addTarget(socketId: string, text: string): RoomState | null {
+  addTarget(socketId: string, text: string, slotIndex?: number): RoomState | null {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
     const cleaned = text.trim().slice(0, 80);
     if (!cleaned || ctx.room.targets.length >= 50) return null;
 
-    ctx.room.targets.push({
+    const item: TargetItem = {
       id: uid(),
       text: cleaned,
       shortLabel: makeShortLabel(cleaned)
-    });
+    };
+    ctx.room.targets.push(item);
+    this.placeTargetInBingoSlot(ctx.room, item.id, slotIndex);
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
   }
 
-  addRandomTarget(socketId: string): RoomState | null {
+  addRandomTarget(socketId: string, slotIndex?: number): RoomState | null {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
     if (ctx.room.targets.length >= 50) return null;
 
-    const existingTexts = new Set(ctx.room.targets.map((t) => t.text.toLowerCase()));
-    const available = TARGETS_BANK.filter((b) => !existingTexts.has(b.text.toLowerCase()));
-    const pool = available.length > 0 ? available : TARGETS_BANK;
-    const pick = pool[Math.floor(Math.random() * pool.length)];
-
-    ctx.room.targets.push({
+    const pick = this.pickRandomBankItem(ctx.room);
+    const item: TargetItem = {
       id: uid(),
       text: pick.text,
       shortLabel: pick.shortLabel
-    });
+    };
+    ctx.room.targets.push(item);
+    this.placeTargetInBingoSlot(ctx.room, item.id, slotIndex);
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
   }
@@ -401,6 +469,8 @@ export class RoomManager {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.hostId !== ctx.player.id || ctx.room.phase !== 'lobby') return null;
     ctx.room.targets = ctx.room.targets.filter((t) => t.id !== targetId);
+    // Keep exact slot positions — replace deleted cell with null instead of shifting neighbors!
+    ctx.room.bingoSlots = ctx.room.bingoSlots.map((id) => (id === targetId ? null : id));
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
   }
@@ -434,11 +504,13 @@ export class RoomManager {
 
     if (decision === 'accept') {
       if (ctx.room.targets.length < 50) {
-        ctx.room.targets.push({
+        const item: TargetItem = {
           id: uid(),
           text: idea.text,
           shortLabel: makeShortLabel(idea.text)
-        });
+        };
+        ctx.room.targets.push(item);
+        this.placeTargetInBingoSlot(ctx.room, item.id);
       }
       idea.status = 'accepted';
     } else {
@@ -456,12 +528,19 @@ export class RoomManager {
 
     const room = ctx.room;
     if (room.settings.mode === 'bingo') {
+      this.syncBingoSlots(room);
       const needed = room.settings.bingoSize * room.settings.bingoSize;
-      if (room.targets.length !== needed) {
+      const hasEmptySlot = room.bingoSlots.some((id) => id === null);
+      if (hasEmptySlot || room.targets.length !== needed) {
         return {
           error: `Для поля Бинго ${room.settings.bingoSize}×${room.settings.bingoSize} нужно ровно ${needed} целей (сейчас ${room.targets.length})`
         };
       }
+      // Reorder room.targets to match exact fixed bingoSlots order (0..N*N-1)
+      const byId = new Map(room.targets.map((t) => [t.id, t]));
+      room.targets = room.bingoSlots
+        .map((id) => (id ? byId.get(id) : undefined))
+        .filter((t): t is TargetItem => Boolean(t));
     } else if (room.targets.length === 0) {
       return { error: 'Добавьте хотя бы одну цель' };
     }

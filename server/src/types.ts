@@ -123,6 +123,8 @@ export interface RoomState {
   settings: RoomSettings;
   players: Player[];
   targets: TargetItem[];
+  bingoSlots: (string | null)[];
+  activePackId: PackId | null;
   ideas: IdeaItem[];
   huntStartedAt: number | null;
   huntEndsAt: number | null;

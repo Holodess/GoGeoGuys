@@ -142,13 +142,13 @@ io.on('connection', (socket) => {
     if (room) broadcastRoom(room.code);
   });
 
-  socket.on('host:addTarget', (payload: { text: string }) => {
-    const room = rooms.addTarget(socket.id, payload?.text || '');
+  socket.on('host:addTarget', (payload: { text: string; slotIndex?: number }) => {
+    const room = rooms.addTarget(socket.id, payload?.text || '', payload?.slotIndex);
     if (room) broadcastRoom(room.code);
   });
 
-  socket.on('host:addRandomTarget', () => {
-    const room = rooms.addRandomTarget(socket.id);
+  socket.on('host:addRandomTarget', (payload?: { slotIndex?: number }) => {
+    const room = rooms.addRandomTarget(socket.id, payload?.slotIndex);
     if (room) broadcastRoom(room.code);
   });
 

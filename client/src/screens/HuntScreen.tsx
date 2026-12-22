@@ -117,7 +117,7 @@ export function HuntScreen({
   const [pendingReplace, setPendingReplace] = useState<PendingReplaceData | null>(null);
 
   const [countdownNum, setCountdownNum] = useState<number | 'GO' | null>(() => {
-    if (room.huntStartedAt && Date.now() - room.huntStartedAt < 4500) {
+    if (room.huntStartedAt && Date.now() - room.huntStartedAt < 6000) {
       return 3;
     }
     return null;
@@ -128,24 +128,24 @@ export function HuntScreen({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!room.huntStartedAt || Date.now() - room.huntStartedAt > 4500) return;
+    if (!room.huntStartedAt || Date.now() - room.huntStartedAt > 6000) return;
     setCountdownNum(3);
     playCountdownBeep(false);
     const t1 = window.setTimeout(() => {
       setCountdownNum(2);
       playCountdownBeep(false);
-    }, 650);
+    }, 1000);
     const t2 = window.setTimeout(() => {
       setCountdownNum(1);
       playCountdownBeep(false);
-    }, 1300);
+    }, 2000);
     const t3 = window.setTimeout(() => {
       setCountdownNum('GO');
       playCountdownBeep(true);
-    }, 1950);
+    }, 3000);
     const t4 = window.setTimeout(() => {
       setCountdownNum(null);
-    }, 2650);
+    }, 3800);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);

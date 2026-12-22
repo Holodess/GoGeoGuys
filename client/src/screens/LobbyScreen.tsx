@@ -31,8 +31,8 @@ interface LobbyScreenProps {
   onApplyPack: (packId: PackId) => void;
   onFillBingoRandom: () => void;
   onTrimBingoTargets: () => void;
-  onAddTarget: (text: string) => void;
-  onAddRandomTarget: () => void;
+  onAddTarget: (text: string, slotIndex?: number) => void;
+  onAddRandomTarget: (slotIndex?: number) => void;
   onRemoveTarget: (targetId: string) => void;
   onSuggestIdea: (text: string) => void;
   onReviewIdea: (ideaId: string, decision: 'accept' | 'reject') => void;
@@ -101,7 +101,6 @@ export function LobbyScreen({
   const [newTarget, setNewTarget] = useState('');
   const [ideaText, setIdeaText] = useState('');
   const [copied, setCopied] = useState(false);
-  const [lastPack, setLastPack] = useState<PackId | null>(null);
 
   const isDark = theme === 'dark';
   const isHost = room.hostId === playerId;
@@ -112,7 +111,15 @@ export function LobbyScreen({
   const { settings } = room;
   const isBingo = settings.mode === 'bingo';
   const bingoNeed = settings.bingoSize * settings.bingoSize;
-  const targetsReady = isBingo ? room.targets.length === bingoNeed : room.targets.length > 0;
+  const targetsById = new Map(room.targets.map((t) => [t.id, t]));
+  const bingoSlots: (string | null)[] = Array.from(
+    { length: bingoNeed },
+    (_, i) => room.bingoSlots?.[i] ?? null
+  );
+  const filledSlotCount = bingoSlots.filter((id) => id && targetsById.has(id)).length;
+  const targetsReady = isBingo
+    ? filledSlotCount === bingoNeed && room.targets.length === bingoNeed
+    : room.targets.length > 0;
 
   const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(room.code)}`;
 
@@ -141,7 +148,6 @@ export function LobbyScreen({
   };
 
   const handlePackClick = (packId: PackId) => {
-    setLastPack(packId);
     onApplyPack(packId);
   };
 
@@ -681,9 +687,14 @@ export function LobbyScreen({
                 {isHost && (
                   <button
                     type="button"
-                    onClick={onAddRandomTarget}
+                    onClick={() => onAddRandomTarget()}
                     disabled={room.targets.length >= 50}
                     className="btn-glass px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
+                    title={
+                      room.activePackId
+                        ? `Добавить случайную цель из пака «${TARGET_PACKS.find((p) => p.id === room.activePackId)?.label || ''}»`
+                        : 'Добавить случайную цель'
+                    }
                   >
                     <Dices className="w-3.5 h-3.5" />
                     <span>+ Случайная</span>
@@ -695,7 +706,7 @@ export function LobbyScreen({
               {isHost && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {TARGET_PACKS.map((pack) => {
-                    const isActive = lastPack === pack.id;
+                    const isActive = room.activePackId === pack.id;
                     return (
                       <button
                         key={pack.id}
@@ -779,15 +790,15 @@ export function LobbyScreen({
                 </div>
               )}
 
-              {/* Targets: Spacious Bingo Grid OR Clean List */}
+              {/* Targets: Spacious Bingo Grid (Fixed Slots — deleting never shifts neighbors!) OR Clean List */}
               {isBingo ? (
                 <div className={`grid ${gridColsClass} gap-2.5`}>
-                  {Array.from({ length: bingoNeed }).map((_, idx) => {
-                    const t = room.targets[idx];
+                  {bingoSlots.map((slotId, idx) => {
+                    const t = slotId ? targetsById.get(slotId) : undefined;
                     if (t) {
                       return (
                         <div
-                          key={t.id}
+                          key={`slot-${idx}-${t.id}`}
                           className={`sub-panel p-3.5 ${cellMinHeightClass} flex flex-col justify-between gap-2`}
                         >
                           <div className="flex items-center justify-between gap-1">
@@ -816,7 +827,7 @@ export function LobbyScreen({
                         key={`empty-${idx}`}
                         type="button"
                         disabled={!isHost}
-                        onClick={onAddRandomTarget}
+                        onClick={() => onAddRandomTarget(idx)}
                         className={`rounded-2xl border border-dashed p-3.5 ${cellMinHeightClass} flex flex-col items-center justify-center gap-1 text-xs font-semibold transition ${
                           isHost ? 'cursor-pointer' : 'cursor-default opacity-60'
                         } ${
