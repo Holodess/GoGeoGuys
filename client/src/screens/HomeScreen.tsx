@@ -48,7 +48,7 @@ export function HomeScreen({
   return (
     <div className="app-bg flex flex-col justify-between px-4 py-6 sm:px-6">
       {/* Top Bar */}
-      <header className="max-w-5xl w-full mx-auto flex items-center justify-between">
+      <header className="app-container mx-auto flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <div
             className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
@@ -66,7 +66,7 @@ export function HomeScreen({
       </header>
 
       {/* Main Content */}
-      <main className="max-w-5xl w-full mx-auto my-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+      <main className="app-container mx-auto my-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         {/* Left Hero Pitch */}
         <div className="lg:col-span-6 space-y-5">
           <div
@@ -236,7 +236,7 @@ export function HomeScreen({
         </div>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto text-center text-xs text-[var(--text-muted)]">
+      <footer className="app-container mx-auto text-center text-xs text-[var(--text-muted)]">
         GoGeoGuys • Скриншоты сжимаются в WebP и удаляются автоматически после закрытия комнаты
       </footer>
     </div>

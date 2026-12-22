@@ -16,15 +16,17 @@ import {
 import { LocationInfo, RoomState, ThemeMode } from '../types';
 import {
   compressToWebP,
-  detectLocationFromScreenshot,
+  detectLocationFromCanvas,
+  detectLocationFromDataUrl,
   emptyLocation,
   formatTimeSec,
   parseMapsUrl,
   reverseGeocode
 } from '../lib/location';
+import { getPipWindow, openGoogleMapsTab, setPipWindow } from '../lib/windowBridge';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
-import { FloatingWidgetContent } from '../components/FloatingWidgetContent';
+import { FloatingWidgetContent, PendingReplaceData } from '../components/FloatingWidgetContent';
 import { ConfirmReplaceModal } from '../components/ConfirmReplaceModal';
 
 interface HuntScreenProps {
@@ -82,25 +84,20 @@ export function HuntScreen({
     () => me?.activeTargetId || activeTargets[0]?.id || ''
   );
   const [remainingSec, setRemainingSec] = useState<number>(room.settings.timerMinutes * 60);
+  const [openedMaps, setOpenedMaps] = useState(false);
   const [hasStream, setHasStream] = useState(false);
+  const [cropHeader, setCropHeader] = useState(true);
   const [shutterFlash, setShutterFlash] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [lastLocation, setLastLocation] = useState<LocationInfo | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [linkInput, setLinkInput] = useState('');
-  const [pipContainer, setPipContainer] = useState<HTMLElement | null>(null);
-  const [pendingReplace, setPendingReplace] = useState<{
-    targetId: string;
-    targetText: string;
-    oldImage: string;
-    newImage: string;
-    location: LocationInfo;
-  } | null>(null);
+  const [pipContainer, setPipContainer] = useState<HTMLElement | null>(() => getPipWindow().mount);
+  const [pendingReplace, setPendingReplace] = useState<PendingReplaceData | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const pipWindowRef = useRef<Window | null>(null);
 
   // Sync selectedTargetId when round changes
   useEffect(() => {
@@ -125,13 +122,10 @@ export function HuntScreen({
     return () => window.clearInterval(id);
   }, [room.huntEndsAt]);
 
-  // Cleanup capture stream & PiP on unmount (when hunt ends)
+  // Stop media stream on unmount (do NOT close PiP here — App.tsx handles showing the "Time's up!" banner in PiP!)
   useEffect(() => {
     return () => {
       streamRef.current?.getTracks().forEach((tr) => tr.stop());
-      if (pipWindowRef.current && !pipWindowRef.current.closed) {
-        pipWindowRef.current.close();
-      }
     };
   }, []);
 
@@ -150,30 +144,43 @@ export function HuntScreen({
     [onSetActiveTarget]
   );
 
+  // Submit photo AND automatically advance to next uncaptured target!
   const finalizeSubmit = useCallback(
     (targetId: string, imageDataUrl: string, location: LocationInfo) => {
       onSubmitPhoto({ targetId, imageDataUrl, location });
       setLastLocation(location);
       showTempStatus(location.city ? `Кадр сохранён (${location.city})` : 'Кадр сохранён!');
+
+      const nextUncaptured = activeTargets.find((t) => t.id !== targetId && !mySubMap.has(t.id));
+      if (nextUncaptured) {
+        setSelectedTargetId(nextUncaptured.id);
+        onSetActiveTarget(nextUncaptured.id);
+      }
     },
-    [onSubmitPhoto, showTempStatus]
+    [onSubmitPhoto, showTempStatus, activeTargets, mySubMap, onSetActiveTarget]
   );
 
-  const processCapturedImage = useCallback(
-    async (imageDataUrl: string, targetIdOverride?: string) => {
+  const processCapturedFrame = useCallback(
+    async (
+      finalImageDataUrl: string,
+      rawCanvasForOcr: HTMLCanvasElement | null,
+      targetIdOverride?: string
+    ) => {
       const targetId = targetIdOverride || selectedTargetId || activeTargets[0]?.id;
       if (!targetId) return;
       const target = activeTargets.find((t) => t.id === targetId);
       const existing = mySubMap.get(targetId);
 
       setShutterFlash(true);
-      setTimeout(() => setShutterFlash(false), 450);
+      setTimeout(() => setShutterFlash(false), 420);
 
-      // Run OCR in browser to auto-detect Street View address badge
+      // Run surgical OCR on raw uncropped Street View frame BEFORE saving
       setOcrBusy(true);
-      let detectedLoc: LocationInfo = existing?.location?.city ? { ...existing.location } : emptyLocation();
+      let detectedLoc: LocationInfo = emptyLocation();
       try {
-        const ocrRes = await detectLocationFromScreenshot(imageDataUrl);
+        const ocrRes = rawCanvasForOcr
+          ? await detectLocationFromCanvas(rawCanvasForOcr)
+          : await detectLocationFromDataUrl(finalImageDataUrl);
         if (ocrRes) {
           detectedLoc = ocrRes;
           setLastLocation(ocrRes);
@@ -182,22 +189,27 @@ export function HuntScreen({
         setOcrBusy(false);
       }
 
-      // If target ALREADY has a screenshot -> open confirmation modal before replacing!
+      // If target ALREADY has a photo -> ask confirmation (renders INSIDE PiP if PiP is open, or modal on page!)
       if (existing) {
         setPendingReplace({
           targetId,
           targetText: target?.text || 'Цель',
           oldImage: existing.imageDataUrl,
-          newImage: imageDataUrl,
-          location: detectedLoc
+          newImage: finalImageDataUrl,
+          location: detectedLoc.city ? detectedLoc : existing.location
         });
         return;
       }
 
-      finalizeSubmit(targetId, imageDataUrl, detectedLoc);
+      finalizeSubmit(targetId, finalImageDataUrl, detectedLoc);
     },
     [selectedTargetId, activeTargets, mySubMap, finalizeSubmit]
   );
+
+  const handleOpenMaps = useCallback(() => {
+    openGoogleMapsTab();
+    setOpenedMaps(true);
+  }, []);
 
   const bindScreenStream = useCallback(async () => {
     try {
@@ -217,7 +229,7 @@ export function HuntScreen({
       await video.play();
       videoRef.current = video;
       setHasStream(true);
-      showTempStatus('Вкладка привязана! Нажимайте «Снять кадр» или Alt + S');
+      showTempStatus('Вкладка привязана! Теперь нажмите шаг 3, чтобы вынести виджет.');
 
       stream.getVideoTracks()[0]?.addEventListener('ended', () => {
         setHasStream(false);
@@ -235,15 +247,17 @@ export function HuntScreen({
       await bindScreenStream();
       return;
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
+    const rawCanvas = document.createElement('canvas');
+    rawCanvas.width = video.videoWidth;
+    rawCanvas.height = video.videoHeight;
+    const ctx = rawCanvas.getContext('2d');
     if (!ctx) return;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const webp = await compressToWebP(canvas, 1280);
-    await processCapturedImage(webp);
-  }, [bindScreenStream, processCapturedImage]);
+    ctx.drawImage(video, 0, 0, rawCanvas.width, rawCanvas.height);
+
+    // Compress (optionally cropping Google Maps top search/share bar!) while passing rawCanvas to OCR!
+    const webp = await compressToWebP(rawCanvas, 1280, { cropGoogleMapsChrome: cropHeader });
+    await processCapturedFrame(webp, rawCanvas);
+  }, [bindScreenStream, cropHeader, processCapturedFrame]);
 
   const applyMapsUrlToCurrent = useCallback(
     async (rawUrl: string) => {
@@ -291,9 +305,10 @@ export function HuntScreen({
         return;
       }
     } catch {
-      // Clipboard permission denied or unavailable; fall through to prompt
+      // fall through
     }
-    const entered = window.prompt('Вставьте ссылку из адресной строки Google Maps:');
+    const targetWin = getPipWindow().win || window;
+    const entered = targetWin.prompt('Вставьте ссылку из адресной строки Google Maps:');
     if (entered) {
       await applyMapsUrlToCurrent(entered);
     }
@@ -303,11 +318,11 @@ export function HuntScreen({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const webp = await compressToWebP(file, 1280);
-    await processCapturedImage(webp);
+    const webp = await compressToWebP(file, 1280, { cropGoogleMapsChrome: false });
+    await processCapturedFrame(webp, null);
   };
 
-  // Global Ctrl+V (paste screenshot OR Google Maps URL) & Alt+S hotkey
+  // Global Ctrl+V & Alt+S inside main window
   useEffect(() => {
     const onPaste = async (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
@@ -318,8 +333,8 @@ export function HuntScreen({
           e.preventDefault();
           const blob = item.getAsFile();
           if (blob) {
-            const webp = await compressToWebP(blob, 1280);
-            await processCapturedImage(webp);
+            const webp = await compressToWebP(blob, 1280, { cropGoogleMapsChrome: false });
+            await processCapturedFrame(webp, null);
           }
           return;
         }
@@ -348,9 +363,9 @@ export function HuntScreen({
       window.removeEventListener('paste', onPaste);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [processCapturedImage, applyMapsUrlToCurrent, captureFromStream]);
+  }, [processCapturedFrame, applyMapsUrlToCurrent, captureFromStream]);
 
-  // Open real Document Picture-in-Picture Floating Window over Google Maps!
+  // Open real Document Picture-in-Picture Floating Window (try bottom-center position!)
   const openFloatingPiP = useCallback(async () => {
     if (!window.documentPictureInPicture) {
       showTempStatus('Плавающее окно поверх вкладок поддерживается в Chrome и Edge. Используйте виджет справа.');
@@ -358,12 +373,19 @@ export function HuntScreen({
     }
 
     try {
-      const pipWin = await window.documentPictureInPicture.requestWindow({
-        width: 344,
-        height: 490
-      });
+      const w = 356;
+      const h = 410;
+      const pipWin = await window.documentPictureInPicture.requestWindow({ width: w, height: h });
 
-      // Clone styles into PiP window so our theme & Tailwind render cleanly
+      // Attempt to position at bottom-center of screen (where allowed by browser)
+      try {
+        const left = Math.max(0, Math.round((window.screen.availWidth - w) / 2));
+        const top = Math.max(0, window.screen.availHeight - h - 24);
+        pipWin.moveTo(left, top);
+      } catch {
+        // Browser manages default PiP placement
+      }
+
       Array.from(document.styleSheets).forEach((sheet) => {
         try {
           const cssRules = Array.from(sheet.cssRules)
@@ -383,14 +405,13 @@ export function HuntScreen({
       });
 
       pipWin.document.body.style.margin = '0';
-      pipWin.document.body.style.padding = '10px';
+      pipWin.document.body.style.padding = '8px';
       pipWin.document.body.style.background = isDark ? '#0f1117' : '#f4f7fb';
       pipWin.document.documentElement.setAttribute('data-theme', theme);
 
       const mount = pipWin.document.createElement('div');
       pipWin.document.body.appendChild(mount);
 
-      // Listen for Alt+S inside PiP window too!
       pipWin.addEventListener('keydown', (ev: KeyboardEvent) => {
         if (ev.altKey && (ev.code === 'KeyS' || ev.key.toLowerCase() === 's' || ev.key.toLowerCase() === 'ы')) {
           ev.preventDefault();
@@ -399,27 +420,40 @@ export function HuntScreen({
       });
 
       pipWin.addEventListener('pagehide', () => {
+        setPipWindow(null, null);
         setPipContainer(null);
-        pipWindowRef.current = null;
       });
 
-      pipWindowRef.current = pipWin;
+      setPipWindow(pipWin, mount);
       setPipContainer(mount);
+
+      // Automatically switch focus to Google Maps tab if we opened it!
+      if (openedMaps) {
+        openGoogleMapsTab();
+      }
     } catch {
       showTempStatus('Не удалось открыть плавающее окно — используйте виджет на этой странице');
     }
-  }, [isDark, theme, captureFromStream, showTempStatus]);
+  }, [isDark, theme, captureFromStream, showTempStatus, openedMaps]);
 
-  // Keep PiP window theme synced if toggled
+  // Sync PiP theme when toggled
   useEffect(() => {
-    if (pipWindowRef.current && !pipWindowRef.current.closed) {
-      pipWindowRef.current.document.documentElement.setAttribute('data-theme', theme);
-      pipWindowRef.current.document.body.style.background = isDark ? '#0f1117' : '#f4f7fb';
+    const { win } = getPipWindow();
+    if (win && !win.closed) {
+      win.document.documentElement.setAttribute('data-theme', theme);
+      win.document.body.style.background = isDark ? '#0f1117' : '#f4f7fb';
     }
   }, [theme, isDark]);
 
   const otherPlayers = room.players.filter((p) => p.id !== playerId && p.connected);
   const doneCount = activeTargets.filter((t) => mySubMap.has(t.id)).length;
+
+  const confirmReplaceNow = useCallback(() => {
+    if (pendingReplace) {
+      finalizeSubmit(pendingReplace.targetId, pendingReplace.newImage, pendingReplace.location);
+      setPendingReplace(null);
+    }
+  }, [pendingReplace, finalizeSubmit]);
 
   const widgetElement = (
     <FloatingWidgetContent
@@ -433,15 +467,23 @@ export function HuntScreen({
       allTargets={room.targets}
       hasStream={hasStream}
       ocrBusy={ocrBusy}
+      cropHeader={cropHeader}
       lastLocation={lastLocation}
       shutterFlash={shutterFlash}
+      pendingReplace={pipContainer ? pendingReplace : null}
+      onToggleCropHeader={() => setCropHeader((v) => !v)}
       onSelectTarget={handleSelectTarget}
       onCaptureClick={captureFromStream}
       onBindStream={bindScreenStream}
       onPasteLinkClick={handlePasteLinkClick}
       onUploadFileClick={() => fileInputRef.current?.click()}
+      onCancelReplace={() => setPendingReplace(null)}
+      onConfirmReplace={confirmReplaceNow}
     />
   );
+
+  // Determine which onboarding step is currently highlighted
+  const currentStep = !openedMaps ? 1 : !hasStream ? 2 : !pipContainer ? 3 : 4;
 
   return (
     <div className="app-bg px-4 py-5 sm:px-6">
@@ -453,7 +495,7 @@ export function HuntScreen({
         onChange={handleFileChange}
       />
 
-      <div className="max-w-6xl mx-auto space-y-4">
+      <div className="app-container mx-auto space-y-4">
         {/* Top Navigation Bar */}
         <header className="glass-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -474,7 +516,6 @@ export function HuntScreen({
             </div>
           </div>
 
-          {/* Center Countdown */}
           <div
             className={`px-4 py-1.5 rounded-full font-mono-num text-sm font-bold inline-flex items-center gap-2 ${
               remainingSec <= 60
@@ -503,7 +544,6 @@ export function HuntScreen({
           </div>
         </header>
 
-        {/* Live Notice Banner (Fast Finish / Status) */}
         {(notice || statusMsg) && (
           <div
             className={`px-4 py-2.5 rounded-2xl text-xs font-medium flex items-center justify-between gap-3 ${
@@ -516,55 +556,140 @@ export function HuntScreen({
           </div>
         )}
 
-        {/* Main 2-Column Hunt Workspace */}
+        {/* Main 2-Column Workspace */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* LEFT (7 cols): Quick Launch Actions + Target Checklist */}
+          {/* LEFT (7 cols): Clear 1-2-3 Stepper + Target Checklist */}
           <div className="lg:col-span-7 space-y-4">
-            {/* Step-by-step Action Bar */}
-            <div className="glass-panel p-5 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Crystal-Clear 3-Step Guided Setup Card */}
+            <section className="glass-panel p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-bold">Поиск на улицах планеты</h2>
+                  <h2 className="text-base font-bold">Быстрый старт за 3 шага</h2>
                   <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                    1) Откройте Google Maps • 2) Привяжите вкладку и вынесите виджет • 3) Спускайте человечка и
-                    снимайте цели
+                    Нажимайте кнопки сверху вниз по порядку — когда закончите, игра сама вернёт вас сюда
                   </p>
                 </div>
+                {currentStep === 4 && (
+                  <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-400/30 shrink-0">
+                    Всё готово!
+                  </span>
+                )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href="https://www.google.com/maps/@25.0,15.0,3z"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-primary px-4 py-2.5 text-[12.5px] inline-flex items-center gap-2 no-underline"
+              <div className="space-y-2">
+                {/* STEP 1 */}
+                <div
+                  className={`sub-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition ${
+                    currentStep === 1 ? 'ring-2 ring-[var(--accent)]/60' : ''
+                  }`}
                 >
-                  <span>Открыть Google Maps</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                        openedMaps
+                          ? 'bg-emerald-500 text-white'
+                          : isDark
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-blue-600 text-white'
+                      }`}
+                    >
+                      {openedMaps ? <Check className="w-4 h-4 stroke-[2.8]" /> : '1'}
+                    </span>
+                    <div className="min-w-0 leading-snug">
+                      <div className="text-xs font-bold">Откройте Google Maps в соседней вкладке</div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]">
+                        Появится вкладка с картой планеты (потом вернитесь сюда на шаг 2)
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleOpenMaps}
+                    className={`${currentStep === 1 ? 'btn-primary' : 'btn-glass'} px-4 py-2 text-xs inline-flex items-center gap-1.5 shrink-0`}
+                  >
+                    <span>{openedMaps ? 'Открыть Maps снова' : 'Открыть Google Maps'}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={bindScreenStream}
-                  className="btn-glass px-4 py-2.5 text-[12.5px] inline-flex items-center gap-1.5"
+                {/* STEP 2 */}
+                <div
+                  className={`sub-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition ${
+                    currentStep === 2 ? 'ring-2 ring-[var(--accent)]/60' : ''
+                  }`}
                 >
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>{hasStream ? 'Сменить вкладку захвата' : 'Привязать вкладку Maps'}</span>
-                </button>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                        hasStream
+                          ? 'bg-emerald-500 text-white'
+                          : currentStep === 2
+                            ? isDark
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-blue-600 text-white'
+                            : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {hasStream ? <Check className="w-4 h-4 stroke-[2.8]" /> : '2'}
+                    </span>
+                    <div className="min-w-0 leading-snug">
+                      <div className="text-xs font-bold">Привяжите вкладку Google Maps для съёмки</div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]">
+                        В окне браузера выберите вкладку «Google Карты» → «Поделиться»
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={bindScreenStream}
+                    className={`${currentStep === 2 ? 'btn-primary' : 'btn-glass'} px-4 py-2 text-xs inline-flex items-center gap-1.5 shrink-0`}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{hasStream ? 'Сменить вкладку' : 'Привязать вкладку'}</span>
+                  </button>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={openFloatingPiP}
-                  className="btn-glass px-4 py-2.5 text-[12.5px] inline-flex items-center gap-1.5"
+                {/* STEP 3 */}
+                <div
+                  className={`sub-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition ${
+                    currentStep === 3 ? 'ring-2 ring-[var(--accent)]/60' : ''
+                  }`}
                 >
-                  <PictureInPicture2 className="w-3.5 h-3.5" />
-                  <span>{pipContainer ? 'Виджет открыт поверх окон' : 'Вынести виджет поверх окон'}</span>
-                </button>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                        pipContainer
+                          ? 'bg-emerald-500 text-white'
+                          : currentStep === 3
+                            ? isDark
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-blue-600 text-white'
+                            : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {pipContainer ? <Check className="w-4 h-4 stroke-[2.8]" /> : '3'}
+                    </span>
+                    <div className="min-w-0 leading-snug">
+                      <div className="text-xs font-bold">Вынесите плавающий виджет и идите искать</div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]">
+                        Виджет повиснет поверх Google Карт — просто спускайте человечка и жмите «Снять кадр»
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openFloatingPiP}
+                    className={`${currentStep === 3 ? 'btn-primary' : 'btn-glass'} px-4 py-2 text-xs inline-flex items-center gap-1.5 shrink-0`}
+                  >
+                    <PictureInPicture2 className="w-3.5 h-3.5" />
+                    <span>{pipContainer ? 'Виджет открыт' : 'Вынести виджет'}</span>
+                  </button>
+                </div>
               </div>
-            </div>
+            </section>
 
             {/* Targets Checklist */}
-            <div className="glass-panel p-5 space-y-3.5">
+            <section className="glass-panel p-5 space-y-3.5">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold">
                   Ваши цели ({doneCount} из {activeTargets.length})
@@ -616,9 +741,9 @@ export function HuntScreen({
                             {sub
                               ? sub.location.city
                                 ? `Найдено: ${sub.location.city}`
-                                : 'Снимок загружен (можно добавить ссылку для точки на карте)'
+                                : 'Снимок загружен (можно вставить ссылку Google Maps ниже)'
                               : isSelected
-                                ? 'Активна — следующий кадр или Ctrl+V запишется сюда'
+                                ? 'Активна — следующий кадр запишется сюда'
                                 : 'Нажмите, чтобы выбрать целью'}
                           </div>
                         </div>
@@ -651,7 +776,6 @@ export function HuntScreen({
                 })}
               </div>
 
-              {/* Manual Maps Link Attach for Selected Target */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -678,10 +802,9 @@ export function HuntScreen({
                 </button>
               </form>
 
-              {/* Ready / Finish Early */}
               <div className="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                  <span>Подсказка: просто нажмите</span>
+                  <span>Запасной способ:</span>
                   <span className="font-mono-num font-semibold px-1.5 py-0.5 rounded-md sub-panel">Ctrl + V</span>
                   <span>после Win+Shift+S</span>
                 </div>
@@ -696,17 +819,17 @@ export function HuntScreen({
                   {me?.finishedHunt ? 'Вы закончили — ждём друзей' : 'Завершить поиск досрочно'}
                 </button>
               </div>
-            </div>
+            </section>
           </div>
 
-          {/* RIGHT (5 cols): Live Floating Widget Preview / Control Dock */}
+          {/* RIGHT (5 cols): Live Floating Widget Preview / Status */}
           <div className="lg:col-span-5 space-y-3">
             <div className="text-xs font-medium text-[var(--text-muted)] px-1 flex items-center justify-between">
-              <span>{pipContainer ? 'Виджет вынесен в отдельное плавающее окно' : 'Плавающий виджет захвата'}</span>
+              <span>{pipContainer ? 'Виджет вынесен поверх окон' : 'Плавающий виджет захвата'}</span>
               {pipContainer && (
                 <button
                   type="button"
-                  onClick={() => pipWindowRef.current?.close()}
+                  onClick={() => getPipWindow().win?.close()}
                   className="underline cursor-pointer"
                 >
                   Вернуть сюда
@@ -717,17 +840,16 @@ export function HuntScreen({
             {pipContainer ? (
               <div className="glass-panel p-6 text-center space-y-3">
                 <PictureInPicture2 className="w-8 h-8 mx-auto text-[var(--accent)]" />
-                <div className="text-sm font-bold">Виджет сейчас парит поверх окон</div>
+                <div className="text-sm font-bold">Виджет сейчас парит поверх Google Maps</div>
                 <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                  Переключитесь на вкладку Google Maps, спустите человечка на улицу и нажимайте «Снять кадр» прямо в
-                  плавающем окне.
+                  Переключитесь на вкладку Google Карт и снимайте цели прямо в виджете. Когда время закончится, игра
+                  автоматически вернёт вас сюда.
                 </p>
               </div>
             ) : (
               widgetElement
             )}
 
-            {/* Quick Friend Roster Card below if needed */}
             <div className="glass-panel p-4 space-y-2.5">
               <div className="text-xs font-semibold text-[var(--text-muted)]">Все игроки ({room.players.length})</div>
               <div className="flex flex-wrap gap-2">
@@ -751,24 +873,21 @@ export function HuntScreen({
         </div>
       </div>
 
-      {/* Render Widget inside PiP Portal if open */}
+      {/* Portal into Floating PiP Window when popped out */}
       {pipContainer && createPortal(widgetElement, pipContainer)}
 
-      {/* Confirmation Modal when replacing an already captured target photo */}
-      <ConfirmReplaceModal
-        open={Boolean(pendingReplace)}
-        targetText={pendingReplace?.targetText || ''}
-        oldImage={pendingReplace?.oldImage || ''}
-        newImage={pendingReplace?.newImage || ''}
-        theme={theme}
-        onCancel={() => setPendingReplace(null)}
-        onConfirm={() => {
-          if (pendingReplace) {
-            finalizeSubmit(pendingReplace.targetId, pendingReplace.newImage, pendingReplace.location);
-            setPendingReplace(null);
-          }
-        }}
-      />
+      {/* Confirmation Modal on main page (only when PiP is NOT open — when PiP IS open, it renders directly inside PiP!) */}
+      {!pipContainer && (
+        <ConfirmReplaceModal
+          open={Boolean(pendingReplace)}
+          targetText={pendingReplace?.targetText || ''}
+          oldImage={pendingReplace?.oldImage || ''}
+          newImage={pendingReplace?.newImage || ''}
+          theme={theme}
+          onCancel={() => setPendingReplace(null)}
+          onConfirm={confirmReplaceNow}
+        />
+      )}
     </div>
   );
 }

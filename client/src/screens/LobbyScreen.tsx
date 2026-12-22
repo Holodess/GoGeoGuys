@@ -92,7 +92,7 @@ export function LobbyScreen({
 
   return (
     <div className="app-bg px-4 py-5 sm:px-6">
-      <div className="max-w-6xl mx-auto space-y-4">
+      <div className="app-container mx-auto space-y-4">
         {/* Top Utility Strip */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button

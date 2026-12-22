@@ -1,4 +1,17 @@
-import { Crown, Download, ExternalLink, Globe, Home, MapPin, RotateCcw, ThumbsUp, Trophy } from 'lucide-react';
+import {
+  Crown,
+  Download,
+  ExternalLink,
+  Globe,
+  Home,
+  MapPin,
+  Medal,
+  RotateCcw,
+  Sparkles,
+  ThumbsDown,
+  ThumbsUp,
+  Trophy
+} from 'lucide-react';
 import { RoomState, Submission, ThemeMode } from '../types';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -36,9 +49,19 @@ export function ResultsScreen({
   if (!results) return null;
 
   const { standings, mvpAwards, submissions, slides } = results;
+  const winner = standings[0];
   const top3 = standings.slice(0, 3);
-  const podiumOrder =
-    top3.length === 3 ? [top3[1], top3[0], top3[2]] : top3;
+  const podiumSlots =
+    top3.length === 3
+      ? [
+          { st: top3[1], heightClass: 'sm:min-h-[205px]' },
+          { st: top3[0], heightClass: 'sm:min-h-[245px]' },
+          { st: top3[2], heightClass: 'sm:min-h-[185px]' }
+        ]
+      : top3.map((st) => ({
+          st,
+          heightClass: st.rank === 1 ? 'sm:min-h-[225px]' : 'sm:min-h-[190px]'
+        }));
 
   const mvpSubIds = new Set(mvpAwards.map((a) => a.submissionId));
 
@@ -64,19 +87,19 @@ export function ResultsScreen({
 
   return (
     <div className="app-bg px-4 py-5 sm:px-6">
-      <div className="max-w-6xl mx-auto space-y-5">
-        {/* Top Header */}
+      <div className="app-container mx-auto space-y-5">
+        {/* Top Action Bar */}
         <header className="glass-panel px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             <div
-              className={`w-9 h-9 rounded-2xl flex items-center justify-center ${
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
                 isDark ? 'bg-amber-400/15 text-amber-400 border border-amber-400/30' : 'btn-primary'
               }`}
             >
-              <Trophy className="w-4 h-4" />
+              <Trophy className="w-5 h-5" />
             </div>
             <div className="leading-tight">
-              <div className="font-bold text-base tracking-tight">Итоги матча</div>
+              <div className="font-extrabold text-base tracking-tight">Итоги матча</div>
               <div className="text-xs text-[var(--text-muted)]">Комната #{room.code}</div>
             </div>
           </div>
@@ -86,7 +109,7 @@ export function ResultsScreen({
               <button
                 type="button"
                 onClick={onReturnToLobby}
-                className="btn-primary px-5 py-2 text-[12.5px] inline-flex items-center gap-1.5"
+                className="btn-primary px-5 py-2.5 text-[12.5px] inline-flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Вернуться в лобби</span>
@@ -108,79 +131,130 @@ export function ResultsScreen({
           </div>
         </header>
 
-        {/* Podium + Scoreboard + World Map */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          {/* LEFT (7 cols): Podium & Full Table */}
-          <section className="lg:col-span-7 glass-panel p-5 sm:p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold">Победители</h2>
-              <span className="text-xs text-[var(--text-muted)]">Зачёт = +1 • MVP цели = +1</span>
+        {/* Hero Winner Celebration + Stepped Podium */}
+        <section className="glass-panel p-6 sm:p-7 space-y-6">
+          {winner && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[var(--border)]">
+              <div className="flex items-center gap-4">
+                <div className="relative">
+                  <Avatar name={winner.name} color={winner.avatarColor} size="lg" />
+                  <span className="w-6 h-6 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center absolute -top-2 -right-2 shadow-md">
+                    <Crown className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  <div
+                    className={`text-xs font-bold uppercase tracking-wider inline-flex items-center gap-1.5 ${
+                      isDark ? 'text-amber-400' : 'text-blue-600'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Победитель охоты</span>
+                  </div>
+                  <h1 className="text-2xl font-extrabold tracking-tight">
+                    {winner.name} — {pluralRu(winner.totalPoints, 'балл', 'балла', 'баллов')}
+                  </h1>
+                  <div className="text-xs text-[var(--text-muted)]">
+                    {pluralRu(winner.acceptedCount, 'зачёт', 'зачёта', 'зачётов')} •{' '}
+                    {pluralRu(winner.mvpCount, 'награда MVP', 'награды MVP', 'наград MVP')}
+                  </div>
+                </div>
+              </div>
+              <div className="sub-panel px-4 py-2.5 text-xs text-[var(--text-muted)] shrink-0">
+                Подсчёт: <b className="text-[var(--text)]">Зачёт = +1</b> •{' '}
+                <b className="text-[var(--text)]">MVP цели = +1</b>
+              </div>
             </div>
+          )}
 
-            {/* Visual Top-3 Podium */}
-            {top3.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-2">
-                {podiumOrder.map((st) => {
-                  const isFirst = st.rank === 1;
-                  const medalColor =
+          {/* Stepped Podium */}
+          {podiumSlots.length > 0 && (
+            <div
+              className={`grid grid-cols-1 ${
+                podiumSlots.length === 2 ? 'sm:grid-cols-2 max-w-2xl mx-auto' : 'sm:grid-cols-3'
+              } gap-4 items-end`}
+            >
+              {podiumSlots.map(({ st, heightClass }) => {
+                const isFirst = st.rank === 1;
+                const badgeStyle =
                     st.rank === 1
-                      ? 'text-amber-400'
+                      ? isDark
+                        ? 'bg-amber-400/20 text-amber-400 border-amber-400/40'
+                        : 'bg-amber-100 text-amber-700 border-amber-300'
                       : st.rank === 2
-                        ? 'text-slate-300'
-                        : 'text-orange-400';
+                        ? isDark
+                          ? 'bg-slate-400/15 text-slate-300 border-slate-400/30'
+                          : 'bg-slate-100 text-slate-600 border-slate-300'
+                        : isDark
+                          ? 'bg-orange-400/15 text-orange-400 border-orange-400/30'
+                          : 'bg-orange-100 text-orange-700 border-orange-300';
 
-                  return (
-                    <div
-                      key={st.playerId}
-                      className={`sub-panel p-4 flex flex-col items-center text-center gap-2 ${
-                        isFirst
-                          ? isDark
-                            ? 'ring-2 ring-amber-400/60 sm:py-6'
-                            : 'ring-2 ring-blue-500/40 sm:py-6'
-                          : ''
-                      }`}
+                return (
+                  <div
+                    key={st.playerId}
+                    className={`sub-panel p-5 flex flex-col items-center justify-between text-center gap-3 transition ${heightClass} ${
+                      isFirst
+                        ? isDark
+                          ? 'ring-2 ring-amber-400/60 bg-gradient-to-b from-amber-400/10 to-transparent'
+                          : 'ring-2 ring-blue-500/40 bg-gradient-to-b from-blue-50 to-white'
+                        : ''
+                    }`}
+                  >
+                    <span
+                      className={`px-3 py-1 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 ${badgeStyle}`}
                     >
-                      <div className={`text-xs font-bold inline-flex items-center gap-1 ${medalColor}`}>
-                        {isFirst && <Crown className="w-4 h-4" />}
-                        <span>{st.rank} место</span>
-                      </div>
+                      {isFirst ? <Crown className="w-3.5 h-3.5" /> : <Medal className="w-3.5 h-3.5" />}
+                      <span>{st.rank} место</span>
+                    </span>
+
+                    <div className="flex flex-col items-center gap-2">
                       <Avatar name={st.name} color={st.avatarColor} size="lg" />
-                      <div className="text-sm font-bold truncate max-w-full">{st.name}</div>
-                      <div className="font-mono-num text-xl font-extrabold">{st.totalPoints}</div>
-                      <div className="text-[11px] text-[var(--text-muted)]">
+                      <div className="text-base font-extrabold truncate max-w-full">
+                        {st.name} {st.playerId === playerId ? '(вы)' : ''}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="font-mono-num text-3xl font-extrabold leading-none">{st.totalPoints}</div>
+                      <div className="text-xs text-[var(--text-muted)]">
                         {pluralRu(st.acceptedCount, 'зачёт', 'зачёта', 'зачётов')} • {st.mvpCount} MVP
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
-            {/* Full Leaderboard Table */}
-            <div className="space-y-2 pt-2">
+        {/* Middle Row: Full Leaderboard + Global World Map */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          <section className="lg:col-span-6 glass-panel p-5 space-y-3">
+            <h2 className="text-sm font-bold">Полная таблица игроков</h2>
+            <div className="space-y-2">
               {standings.map((st) => (
                 <div
                   key={st.playerId}
-                  className="sub-panel px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+                  className="sub-panel px-4 py-3 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-5 font-mono-num font-bold text-[var(--text-muted)]">#{st.rank}</span>
+                    <span className="w-6 font-mono-num font-bold text-[var(--text-muted)]">#{st.rank}</span>
                     <Avatar name={st.name} color={st.avatarColor} size="sm" />
                     <span className="font-bold text-sm truncate">
                       {st.name} {st.playerId === playerId ? '(вы)' : ''}
                     </span>
                   </div>
                   <div className="flex items-center gap-4 shrink-0">
-                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]" title="Зачёты">
                       <ThumbsUp className="w-3.5 h-3.5 text-emerald-500" />
                       <b className="font-mono-num text-[var(--text)]">{st.acceptedCount}</b>
                     </span>
-                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]" title="MVP награды">
                       <Crown className="w-3.5 h-3.5 text-amber-400" />
                       <b className="font-mono-num text-[var(--text)]">{st.mvpCount}</b>
                     </span>
                     <span
-                      className={`font-mono-num font-extrabold text-sm px-2.5 py-0.5 rounded-full ${
+                      className={`font-mono-num font-extrabold text-sm px-3 py-0.5 rounded-full ${
                         isDark ? 'bg-amber-400/15 text-amber-300' : 'bg-blue-50 text-blue-700'
                       }`}
                     >
@@ -192,8 +266,7 @@ export function ResultsScreen({
             </div>
           </section>
 
-          {/* RIGHT (5 cols): Global Map of All Match Finds */}
-          <section className="lg:col-span-5 glass-panel p-5 flex flex-col gap-3">
+          <section className="lg:col-span-6 glass-panel p-5 flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold inline-flex items-center gap-1.5">
                 <Globe className="w-4 h-4 text-[var(--accent)]" />
@@ -205,23 +278,23 @@ export function ResultsScreen({
             </div>
 
             {mapPins.length > 0 ? (
-              <WorldPinMap pins={mapPins} theme={theme} className="w-full flex-1 min-h-[280px]" zoom={2.5} />
+              <WorldPinMap pins={mapPins} theme={theme} className="w-full flex-1 min-h-[260px]" zoom={2.5} />
             ) : (
-              <div className="sub-panel flex-1 min-h-[240px] flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)] p-6 text-center">
+              <div className="sub-panel flex-1 min-h-[220px] flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)] p-6 text-center">
                 <MapPin className="w-6 h-6 opacity-50" />
-                <span>В этом матче координаты не привязывались — прикрепляйте ссылки или снимайте с адресом Google Street View</span>
+                <span>Координаты в этом матче не привязывались</span>
               </div>
             )}
           </section>
         </div>
 
-        {/* Gallery of Match Screenshots with Download */}
+        {/* Gallery of Match Screenshots */}
         <section className="glass-panel p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold">Галерея находок ({submissions.length})</h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Сохраните понравившиеся кадры на память — после закрытия комнаты они автоматически удалятся
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Скачайте лучшие кадры на память — скрины очищаются после закрытия комнаты
               </p>
             </div>
           </div>
@@ -241,8 +314,13 @@ export function ResultsScreen({
                 const downs = slide ? Object.values(slide.votes).filter((v) => v === 'down').length : 0;
 
                 return (
-                  <div key={sub.id} className="sub-panel overflow-hidden flex flex-col">
-                    <div className="relative aspect-video bg-black/30">
+                  <div
+                    key={sub.id}
+                    className={`sub-panel overflow-hidden flex flex-col transition hover:-translate-y-0.5 ${
+                      isMvp ? 'ring-2 ring-amber-400/60' : ''
+                    }`}
+                  >
+                    <div className="relative aspect-video bg-black/30 overflow-hidden">
                       <img
                         src={sub.imageDataUrl}
                         alt={target?.text || 'Находка'}
@@ -251,37 +329,49 @@ export function ResultsScreen({
                       {isMvp && (
                         <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full text-[11px] font-bold btn-vote-mvp-active inline-flex items-center gap-1">
                           <Crown className="w-3 h-3" />
-                          <span>MVP</span>
+                          <span>MVP цели</span>
+                        </span>
+                      )}
+                      {sub.location.city && (
+                        <span className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-black/70 backdrop-blur-md text-white">
+                          {sub.location.city}
                         </span>
                       )}
                     </div>
 
-                    <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
-                      <div className="space-y-1">
-                        <div className="text-xs font-bold truncate">{target?.text || 'Цель'}</div>
-                        <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                          <span className="inline-flex items-center gap-1.5 truncate">
+                    <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <div className="text-sm font-bold leading-snug">{target?.text || 'Цель'}</div>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="inline-flex items-center gap-2 min-w-0">
                             {player && <Avatar name={player.name} color={player.avatarColor} size="xs" />}
-                            <span className="truncate font-medium text-[var(--text)]">{player?.name}</span>
+                            <span className="truncate font-semibold">{player?.name}</span>
                           </span>
-                          <span className="font-mono-num shrink-0">
-                            👍 {ups} / 👎 {downs}
+                          <span className="inline-flex items-center gap-2.5 font-mono-num font-bold shrink-0">
+                            <span className="inline-flex items-center gap-1 text-emerald-500">
+                              <ThumbsUp className="w-3 h-3" />
+                              {ups}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-rose-400">
+                              <ThumbsDown className="w-3 h-3" />
+                              {downs}
+                            </span>
                           </span>
                         </div>
-                        {sub.location.city && (
-                          <div className="text-[11px] text-[var(--text-muted)] truncate">
-                            {sub.location.city}
-                          </div>
-                        )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
+                      <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border)]">
                         <button
                           type="button"
-                          onClick={() => downloadSubmission(sub, `${player?.name || 'player'}_${target?.shortLabel || 'snap'}`)}
-                          className="btn-glass px-3 py-1.5 text-[11.5px] inline-flex items-center gap-1.5"
+                          onClick={() =>
+                            downloadSubmission(
+                              sub,
+                              `${player?.name || 'player'}_${target?.shortLabel || 'snap'}`
+                            )
+                          }
+                          className="btn-glass px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
                         >
-                          <Download className="w-3 h-3" />
+                          <Download className="w-3.5 h-3.5" />
                           <span>Скачать</span>
                         </button>
                         {sub.location.mapsUrl && (
@@ -289,9 +379,11 @@ export function ResultsScreen({
                             href={sub.location.mapsUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-xs font-medium text-[var(--accent)] inline-flex items-center gap-1 no-underline"
+                            className={`text-xs font-semibold inline-flex items-center gap-1 no-underline ${
+                              isDark ? 'text-amber-400' : 'text-blue-600'
+                            }`}
                           >
-                            <span>Карта</span>
+                            <span>Точка на карте</span>
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         )}

@@ -17,6 +17,18 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  /* Smooth proportional scaling on 2K (2560x1440) and ultrawide monitors */
+  @media (min-width: 1920px) {
+    html {
+      font-size: 17.5px;
+    }
+  }
+  @media (min-width: 2350px) {
+    html {
+      font-size: 19.5px;
+    }
+  }
+
   input[type='number']::-webkit-inner-spin-button,
   input[type='number']::-webkit-outer-spin-button {
     -webkit-appearance: none;
@@ -25,6 +37,17 @@
 
   input[type='number'] {
     -moz-appearance: textfield;
+  }
+}
+
+.app-container {
+  width: 100%;
+  max-width: 1280px;
+}
+
+@media (min-width: 2200px) {
+  .app-container {
+    max-width: 1520px;
   }
 }
 

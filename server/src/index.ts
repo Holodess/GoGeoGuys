@@ -22,7 +22,9 @@ const io = new Server(server, {
     origin: '*',
     methods: ['GET', 'POST']
   },
-  maxHttpBufferSize: 2_000_000
+  maxHttpBufferSize: 2_000_000,
+  pingTimeout: 60_000,
+  pingInterval: 25_000
 });
 
 const rooms = new RoomManager();
@@ -219,8 +221,12 @@ io.on('connection', (socket) => {
     if (room) broadcastRoom(room.code);
   });
 
-  socket.on('host:returnToLobby', () => {
-    const room = rooms.returnToLobby(socket.id);
+  socket.on('host:returnToLobby', async () => {
+    const ctx = rooms.getBySocket(socket.id);
+    if (!ctx) return;
+    const socketsInRoom = await io.in(ctx.room.code).fetchSockets();
+    const activeIds = new Set(socketsInRoom.map((s) => s.id));
+    const room = rooms.returnToLobby(socket.id, activeIds);
     if (room) broadcastRoom(room.code);
   });
 

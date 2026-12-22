@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowRight, BellRing } from 'lucide-react';
 import { socket } from './lib/socket';
-import { AVATAR_GRADIENTS, LocationInfo, RoomSettings, RoomState, ThemeMode } from './types';
+import { AVATAR_GRADIENTS, LocationInfo, RoomPhase, RoomSettings, RoomState, ThemeMode } from './types';
+import { closeOpenedMapsTab, closePipWindow, getPipWindow, playChime } from './lib/windowBridge';
 import { HomeScreen } from './screens/HomeScreen';
 import { LobbyScreen } from './screens/LobbyScreen';
 import { HuntScreen } from './screens/HuntScreen';
@@ -20,7 +23,7 @@ function readInviteCodeFromUrl(): string {
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem(STORAGE_THEME);
-    return saved === 'light' ? 'light' : 'dark'; // Default: Dark (Soft Obsidian)
+    return saved === 'light' ? 'light' : 'dark';
   });
 
   const [savedName, setSavedName] = useState(() => localStorage.getItem(STORAGE_NAME) || '');
@@ -34,8 +37,16 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pipReturnMount, setPipReturnMount] = useState<HTMLElement | null>(null);
 
-  // Sync theme attribute to <html>
+  const prevPhaseRef = useRef<RoomPhase | null>(null);
+  const playerIdRef = useRef<string>('');
+  const rejoinInFlightRef = useRef(false);
+
+  useEffect(() => {
+    playerIdRef.current = playerId;
+  }, [playerId]);
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem(STORAGE_THEME, theme);
@@ -45,11 +56,83 @@ export function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Socket event listeners
+  // Auto-return user from Google Maps when hunting -> voting!
   useEffect(() => {
+    const prev = prevPhaseRef.current;
+    const curr = room?.phase ?? null;
+    prevPhaseRef.current = curr;
+
+    if (prev === 'hunting' && curr && curr !== 'hunting') {
+      playChime();
+      closeOpenedMapsTab();
+      try {
+        window.focus();
+      } catch {
+        // ignore
+      }
+
+      const { win, mount } = getPipWindow();
+      if (win && !win.closed && mount) {
+        setPipReturnMount(mount);
+      } else {
+        setPipReturnMount(null);
+      }
+    } else if (curr === 'hunting') {
+      setPipReturnMount(null);
+    }
+  }, [room?.phase]);
+
+  // Socket event listeners + self-healing rejoin if ever dropped from room.players
+  useEffect(() => {
+    const attemptSessionRejoin = (forceCode?: string) => {
+      if (rejoinInFlightRef.current) return;
+      try {
+        const raw = sessionStorage.getItem(STORAGE_SESSION);
+        if (!raw) return;
+        const sess = JSON.parse(raw) as { code: string; playerId: string; name: string; color: string };
+        const targetCode = forceCode || sess.code;
+        if (!forceCode && inviteCode && inviteCode !== sess.code) return;
+
+        rejoinInFlightRef.current = true;
+        socket.emit(
+          'room:join',
+          {
+            code: targetCode,
+            name: sess.name,
+            avatarColor: sess.color,
+            playerId: sess.playerId
+          },
+          (res: { ok: boolean; code?: string; playerId?: string; room?: RoomState }) => {
+            rejoinInFlightRef.current = false;
+            if (res.ok && res.room && res.playerId) {
+              setRoom(res.room);
+              setPlayerId(res.playerId);
+              sessionStorage.setItem(
+                STORAGE_SESSION,
+                JSON.stringify({ code: res.room.code, playerId: res.playerId, name: sess.name, color: sess.color })
+              );
+            } else if (!forceCode) {
+              sessionStorage.removeItem(STORAGE_SESSION);
+            }
+          }
+        );
+      } catch {
+        rejoinInFlightRef.current = false;
+      }
+    };
+
     const onRoomState = (nextRoom: RoomState) => {
       setRoom(nextRoom);
       setError(null);
+
+      // Self-heal: if our playerId is missing from room.players or marked disconnected (e.g. after returnToLobby), rejoin immediately!
+      const myPid = playerIdRef.current;
+      if (myPid) {
+        const meInRoom = nextRoom.players.find((p) => p.id === myPid);
+        if (!meInRoom || !meInRoom.connected) {
+          attemptSessionRejoin(nextRoom.code);
+        }
+      }
     };
 
     const onNotice = (payload: { message: string }) => {
@@ -60,32 +143,7 @@ export function App() {
     };
 
     const onConnect = () => {
-      // Auto-rejoin if session exists & matches current URL (or no different invite code)
-      try {
-        const raw = sessionStorage.getItem(STORAGE_SESSION);
-        if (!raw) return;
-        const sess = JSON.parse(raw) as { code: string; playerId: string; name: string; color: string };
-        if (inviteCode && inviteCode !== sess.code) return;
-        socket.emit(
-          'room:join',
-          {
-            code: sess.code,
-            name: sess.name,
-            avatarColor: sess.color,
-            playerId: sess.playerId
-          },
-          (res: { ok: boolean; code?: string; playerId?: string; room?: RoomState }) => {
-            if (res.ok && res.room && res.playerId) {
-              setRoom(res.room);
-              setPlayerId(res.playerId);
-            } else {
-              sessionStorage.removeItem(STORAGE_SESSION);
-            }
-          }
-        );
-      } catch {
-        // ignore invalid session
-      }
+      attemptSessionRejoin();
     };
 
     socket.on('room:state', onRoomState);
@@ -153,6 +211,8 @@ export function App() {
   };
 
   const handleLeave = () => {
+    closePipWindow();
+    setPipReturnMount(null);
     socket.emit('room:leave');
     sessionStorage.removeItem(STORAGE_SESSION);
     setRoom(null);
@@ -178,8 +238,52 @@ export function App() {
     []
   );
 
+  const handleReturnFromPip = () => {
+    closeOpenedMapsTab();
+    closePipWindow();
+    setPipReturnMount(null);
+    window.focus();
+  };
+
+  // Floating PiP "Search Ended -> Return to Game" portal banner
+  const pipEndedPortal =
+    pipReturnMount &&
+    createPortal(
+      <div
+        data-theme={theme}
+        className={`photo-hud rounded-[26px] p-5 text-center space-y-4 ${
+          theme === 'dark' ? 'text-slate-100' : 'text-slate-900'
+        }`}
+      >
+        <div
+          className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center ${
+            theme === 'dark' ? 'bg-amber-400/20 text-amber-400' : 'bg-blue-600 text-white'
+          }`}
+        >
+          <BellRing className="w-6 h-6" />
+        </div>
+        <div className="space-y-1">
+          <div className="text-base font-extrabold">Поиск завершён!</div>
+          <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+            Время вышло или все игроки уже нашли цели. Возвращайтесь на вкладку GoGeoGuys оценивать кадры!
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleReturnFromPip}
+          className="btn-primary w-full py-3 px-4 text-xs font-bold inline-flex items-center justify-center gap-2"
+        >
+          <span>Вернуться к оценке</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
+      </div>,
+      pipReturnMount
+    );
+
+  let content: React.ReactNode;
+
   if (!room || !playerId) {
-    return (
+    content = (
       <HomeScreen
         initialRoomCode={inviteCode}
         initialName={savedName}
@@ -192,10 +296,8 @@ export function App() {
         error={error}
       />
     );
-  }
-
-  if (room.phase === 'lobby') {
-    return (
+  } else if (room.phase === 'lobby') {
+    content = (
       <LobbyScreen
         room={room}
         playerId={playerId}
@@ -215,10 +317,8 @@ export function App() {
         error={error}
       />
     );
-  }
-
-  if (room.phase === 'hunting') {
-    return (
+  } else if (room.phase === 'hunting') {
+    content = (
       <HuntScreen
         room={room}
         playerId={playerId}
@@ -231,10 +331,8 @@ export function App() {
         notice={notice}
       />
     );
-  }
-
-  if (room.phase === 'voting') {
-    return (
+  } else if (room.phase === 'voting') {
+    content = (
       <VotingScreen
         room={room}
         playerId={playerId}
@@ -247,17 +345,24 @@ export function App() {
         onPrevSlide={() => socket.emit('host:prevSlide')}
       />
     );
+  } else {
+    content = (
+      <ResultsScreen
+        room={room}
+        playerId={playerId}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onReturnToLobby={() => socket.emit('host:returnToLobby')}
+        onLeave={handleLeave}
+      />
+    );
   }
 
   return (
-    <ResultsScreen
-      room={room}
-      playerId={playerId}
-      theme={theme}
-      onToggleTheme={toggleTheme}
-      onReturnToLobby={() => socket.emit('host:returnToLobby')}
-      onLeave={handleLeave}
-    />
+    <>
+      {content}
+      {pipEndedPortal}
+    </>
   );
 }
 

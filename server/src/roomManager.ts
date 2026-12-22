@@ -743,7 +743,7 @@ export class RoomManager {
     room.lastActivityAt = Date.now();
   }
 
-  returnToLobby(socketId: string): RoomState | null {
+  returnToLobby(socketId: string, activeSocketIds?: Set<string>): RoomState | null {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.hostId !== ctx.player.id) return null;
     const room = ctx.room;
@@ -758,7 +758,15 @@ export class RoomManager {
     room.currentSlideIndex = 0;
     room.slideRevealed = false;
     room.results = null;
-    room.players = room.players.filter((p) => p.connected);
+
+    // Keep any player whose socket is still active in the Socket.IO room OR marked connected
+    for (const p of room.players) {
+      if (activeSocketIds && activeSocketIds.has(p.socketId)) {
+        p.connected = true;
+      }
+    }
+    room.players = room.players.filter((p) => p.connected || p.id === room.hostId);
+
     for (const p of room.players) {
       p.ready = p.id === room.hostId;
       p.finishedHunt = false;
