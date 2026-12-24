@@ -10,6 +10,7 @@ import {
   RoomResults,
   RoomSettings,
   RoomState,
+  SlideAnnotation,
   SlideVoteState,
   Submission,
   TargetItem,
@@ -745,7 +746,8 @@ export class RoomManager {
           targetId: t.id,
           playerId: sub.playerId,
           votes: {},
-          mvpVoters: []
+          mvpVoters: [],
+          annotations: []
         });
       }
     }
@@ -809,6 +811,68 @@ export class RoomManager {
       }
     }
 
+    ctx.room.lastActivityAt = Date.now();
+    return ctx.room;
+  }
+
+  addSlideAnnotation(
+    socketId: string,
+    payload: {
+      slideId: string;
+      kind: 'arrow' | 'pin';
+      x1: number;
+      y1: number;
+      x2?: number;
+      y2?: number;
+    }
+  ): RoomState | null {
+    const ctx = this.getBySocket(socketId);
+    if (!ctx || ctx.room.phase !== 'voting') return null;
+    const slide = ctx.room.slides.find((s) => s.slideId === payload.slideId);
+    if (!slide) return null;
+
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    if (!Number.isFinite(payload.x1) || !Number.isFinite(payload.y1)) return null;
+
+    const ann: SlideAnnotation = {
+      id: uid(),
+      authorId: ctx.player.id,
+      authorName: ctx.player.name,
+      authorColor: ctx.player.avatarColor,
+      kind: payload.kind === 'arrow' ? 'arrow' : 'pin',
+      x1: clamp01(payload.x1),
+      y1: clamp01(payload.y1),
+      ...(payload.kind === 'arrow' &&
+      typeof payload.x2 === 'number' &&
+      typeof payload.y2 === 'number' &&
+      Number.isFinite(payload.x2) &&
+      Number.isFinite(payload.y2)
+        ? { x2: clamp01(payload.x2), y2: clamp01(payload.y2) }
+        : {}),
+      createdAt: Date.now()
+    };
+
+    if (!Array.isArray(slide.annotations)) slide.annotations = [];
+    if (slide.annotations.length >= 30) {
+      slide.annotations.shift();
+    }
+    slide.annotations.push(ann);
+    ctx.room.lastActivityAt = Date.now();
+    return ctx.room;
+  }
+
+  clearSlideAnnotations(socketId: string, slideId: string, onlyMine = false): RoomState | null {
+    const ctx = this.getBySocket(socketId);
+    if (!ctx || ctx.room.phase !== 'voting') return null;
+    const slide = ctx.room.slides.find((s) => s.slideId === slideId);
+    if (!slide || !Array.isArray(slide.annotations)) return null;
+
+    const isHost = ctx.room.hostId === ctx.player.id;
+    if (onlyMine || !isHost) {
+      slide.annotations = slide.annotations.filter((a) => a.authorId !== ctx.player.id);
+    } else {
+      slide.annotations = [];
+    }
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
   }

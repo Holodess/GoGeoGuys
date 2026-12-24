@@ -346,6 +346,11 @@ export function App() {
         onToggleTheme={toggleTheme}
         onCastVote={(slideId, value) => socket.emit('player:castVote', { slideId, value })}
         onToggleMvp={(slideId) => socket.emit('player:toggleMvp', { slideId })}
+        onAddAnnotation={(payload) => socket.emit('voting:addAnnotation', payload)}
+        onClearAnnotations={(slideId, onlyMine) =>
+          socket.emit('voting:clearAnnotations', { slideId, onlyMine })
+        }
+        onSendReaction={(emoji) => socket.emit('voting:react', { emoji })}
         onRevealSlide={() => socket.emit('host:revealSlide')}
         onNextSlide={() => socket.emit('host:nextSlide')}
         onPrevSlide={() => socket.emit('host:prevSlide')}

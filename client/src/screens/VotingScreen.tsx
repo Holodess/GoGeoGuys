@@ -1,16 +1,25 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Check,
   Clock,
   Crown,
   ExternalLink,
   Eye,
+  Hand,
   MapPin,
+  RotateCcw,
+  Target,
   ThumbsDown,
-  ThumbsUp
+  ThumbsUp,
+  Trash2,
+  ZoomIn,
+  ZoomOut
 } from 'lucide-react';
 import { RoomState, ThemeMode } from '../types';
+import { socket } from '../lib/socket';
 import { formatTimeSec } from '../lib/location';
 import { getActiveRuleBadges } from '../lib/geoCatalog';
 import { Avatar } from '../components/Avatar';
@@ -24,10 +33,31 @@ interface VotingScreenProps {
   onToggleTheme: () => void;
   onCastVote: (slideId: string, value: 'up' | 'down' | null) => void;
   onToggleMvp: (slideId: string) => void;
+  onAddAnnotation: (payload: {
+    slideId: string;
+    kind: 'arrow' | 'pin';
+    x1: number;
+    y1: number;
+    x2?: number;
+    y2?: number;
+  }) => void;
+  onClearAnnotations: (slideId: string, onlyMine?: boolean) => void;
+  onSendReaction: (emoji: string) => void;
   onRevealSlide: () => void;
   onNextSlide: () => void;
   onPrevSlide: () => void;
 }
+
+type ToolMode = 'pan' | 'arrow' | 'pin';
+
+interface FloatingReaction {
+  id: string;
+  emoji: string;
+  authorName: string;
+  leftPct: number;
+}
+
+const REACTION_EMOJIS = ['😂', '🔥', '👀', '🤯', '👏'] as const;
 
 export function VotingScreen({
   room,
@@ -36,6 +66,9 @@ export function VotingScreen({
   onToggleTheme,
   onCastVote,
   onToggleMvp,
+  onAddAnnotation,
+  onClearAnnotations,
+  onSendReaction,
   onRevealSlide,
   onNextSlide,
   onPrevSlide
@@ -47,13 +80,158 @@ export function VotingScreen({
   const target = slide ? room.targets.find((t) => t.id === slide.targetId) : null;
   const author = slide ? room.players.find((p) => p.id === slide.playerId) : null;
 
+  const [tool, setTool] = useState<ToolMode>('pan');
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [draftArrow, setDraftArrow] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+
+  const panStartRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  const imgBoxRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
+
+  // Reset zoom, pan and draft arrow whenever the slide changes
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setDraftArrow(null);
+    setIsPanning(false);
+  }, [slide?.slideId]);
+
+  // Listen to live floating reactions from room
+  useEffect(() => {
+    const onReaction = (payload: { id: string; emoji: string; authorName: string }) => {
+      const item: FloatingReaction = {
+        id: payload.id,
+        emoji: payload.emoji,
+        authorName: payload.authorName,
+        leftPct: 16 + Math.random() * 68
+      };
+      setReactions((prev) => [...prev.slice(-14), item]);
+      window.setTimeout(() => {
+        setReactions((prev) => prev.filter((r) => r.id !== item.id));
+      }, 2200);
+    };
+    socket.on('voting:reaction', onReaction);
+    return () => {
+      socket.off('voting:reaction', onReaction);
+    };
+  }, []);
+
+  const clampZoom = (z: number) => Math.max(1, Math.min(4, Math.round(z * 100) / 100));
+
+  const adjustZoom = useCallback((delta: number) => {
+    setZoom((prev) => {
+      const next = clampZoom(prev + delta);
+      if (next <= 1) setPan({ x: 0, y: 0 });
+      return next;
+    });
+  }, []);
+
+  const resetView = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
+
+  const getNormalizedPoint = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    const box = imgBoxRef.current;
+    if (!box) return null;
+    const rect = box.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
+    };
+  };
+
+  const handleStageWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.35 : -0.35;
+    adjustZoom(step);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (!slide) return;
+    if ((e.target as HTMLElement).closest('button, a')) return;
+
+    if (tool === 'pin') {
+      const pt = getNormalizedPoint(e.clientX, e.clientY);
+      if (pt) {
+        onAddAnnotation({ slideId: slide.slideId, kind: 'pin', x1: pt.x, y1: pt.y });
+      }
+      return;
+    }
+
+    if (tool === 'arrow') {
+      const pt = getNormalizedPoint(e.clientX, e.clientY);
+      if (pt) {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        setDraftArrow({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
+      }
+      return;
+    }
+
+    // Pan tool
+    if (zoom > 1) {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      setIsPanning(true);
+      panStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        panX: pan.x,
+        panY: pan.y
+      };
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (tool === 'arrow' && draftArrow) {
+      const pt = getNormalizedPoint(e.clientX, e.clientY);
+      if (pt) {
+        setDraftArrow((prev) => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
+      }
+      return;
+    }
+
+    if (isPanning && panStartRef.current) {
+      const dx = e.clientX - panStartRef.current.clientX;
+      const dy = e.clientY - panStartRef.current.clientY;
+      const limitX = ((stageRef.current?.clientWidth || 700) * (zoom - 1)) / 1.7;
+      const limitY = ((stageRef.current?.clientHeight || 500) * (zoom - 1)) / 1.7;
+      setPan({
+        x: Math.max(-limitX, Math.min(limitX, panStartRef.current.panX + dx)),
+        y: Math.max(-limitY, Math.min(limitY, panStartRef.current.panY + dy))
+      });
+    }
+  };
+
+  const handlePointerUp = () => {
+    if (tool === 'arrow' && draftArrow && slide) {
+      const dist = Math.hypot(draftArrow.x2 - draftArrow.x1, draftArrow.y2 - draftArrow.y1);
+      if (dist > 0.025) {
+        onAddAnnotation({
+          slideId: slide.slideId,
+          kind: 'arrow',
+          x1: draftArrow.x1,
+          y1: draftArrow.y1,
+          x2: draftArrow.x2,
+          y2: draftArrow.y2
+        });
+      }
+      setDraftArrow(null);
+    }
+    setIsPanning(false);
+    panStartRef.current = null;
+  };
+
   if (!slide || !submission || !target) {
     return (
       <div className="app-bg flex items-center justify-center p-6">
         <div className="glass-panel p-8 max-w-md w-full text-center space-y-4">
           <div className="text-base font-bold">Нет загруженных кадров для оценки</div>
           {isHost && (
-            <button type="button" onClick={onNextSlide} className="btn-primary px-6 py-2.5 text-[12.5px]">
+            <button type="button" onClick={onNextSlide} className="btn-primary px-6 py-2.5 text-[13px]">
               Перейти дальше
             </button>
           )}
@@ -74,6 +252,9 @@ export function VotingScreen({
   const targetIndex = room.targets.findIndex((t) => t.id === target.id);
   const isLastSlide = room.currentSlideIndex + 1 >= room.slides.length;
   const ruleBadges = getActiveRuleBadges(room.settings);
+  const annotations = slide.annotations || [];
+  const hasAnnotations = annotations.length > 0;
+  const hasMyAnnotations = annotations.some((a) => a.authorId === playerId);
 
   const hasCoords =
     typeof submission.location.lat === 'number' && typeof submission.location.lng === 'number';
@@ -92,25 +273,36 @@ export function VotingScreen({
         ? 'К итогам'
         : 'Следующий кадр';
 
+  const stageCursor =
+    tool === 'arrow' || tool === 'pin'
+      ? 'cursor-crosshair'
+      : zoom > 1
+        ? isPanning
+          ? 'cursor-grabbing'
+          : 'cursor-grab'
+        : 'cursor-default';
+
   return (
     <div className="app-bg px-4 py-5 sm:px-6">
       <div className="app-container mx-auto space-y-4">
         {/* Top Header */}
-        <header className="glass-panel px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+        <header className="glass-panel px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
             <span
-              className={`px-3 py-1 rounded-full text-xs font-bold shrink-0 ${
+              className={`px-3 py-1 rounded-full text-xs font-bold shrink-0 leading-none inline-flex items-center ${
                 isDark ? 'bg-amber-400/15 text-amber-300' : 'bg-blue-50 text-blue-700'
               }`}
             >
-              {room.settings.mode === 'bingo'
-                ? `Клетка #${targetIndex + 1}`
-                : `Цель ${targetIndex + 1} из ${room.targets.length}`}
+              <span className="translate-y-[0.5px]">
+                {room.settings.mode === 'bingo'
+                  ? `Клетка #${targetIndex + 1}`
+                  : `Цель ${targetIndex + 1} из ${room.targets.length}`}
+              </span>
             </span>
-            <h1 className="text-base font-extrabold truncate">{target.text}</h1>
+            <h1 className="text-[17px] font-extrabold truncate">{target.text}</h1>
             {ruleBadges.length > 0 && (
               <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                className={`px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 leading-none ${
                   isDark ? 'bg-white/[0.07] text-slate-300' : 'bg-slate-100 text-slate-700'
                 }`}
               >
@@ -119,7 +311,7 @@ export function VotingScreen({
             )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-3.5 shrink-0">
             <div className="hidden sm:flex items-center gap-1.5">
               {room.slides.map((s, idx) => (
                 <span
@@ -136,7 +328,7 @@ export function VotingScreen({
                 />
               ))}
             </div>
-            <span className="text-xs font-medium text-[var(--text-muted)]">
+            <span className="text-[13px] font-medium text-[var(--text-muted)]">
               Кадр <b className="font-mono-num text-[var(--text)]">{room.currentSlideIndex + 1}</b> /{' '}
               <b className="font-mono-num">{room.slides.length}</b>
             </span>
@@ -144,30 +336,283 @@ export function VotingScreen({
           </div>
         </header>
 
-        {/* Unobstructed 2-Column Layout */}
+        {/* 2-Column Stage */}
         <main className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          {/* LEFT (8 cols): Interactive Photo Stage with Zoom, Pan, Shared Arrows & Pins + Reactions */}
           <section
-            className={`lg:col-span-8 relative rounded-[28px] overflow-hidden min-h-[420px] lg:min-h-[560px] flex items-center justify-center ${
+            ref={stageRef}
+            onWheel={handleStageWheel}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            className={`lg:col-span-8 relative rounded-[28px] overflow-hidden min-h-[440px] lg:min-h-[580px] flex items-center justify-center select-none touch-none ${stageCursor} ${
               isDark
                 ? 'bg-[#0B0D12] border border-white/[0.10] shadow-2xl'
                 : 'bg-slate-900 border-2 border-white shadow-xl'
             }`}
           >
+            {/* Blurred ambient backdrop */}
             <img
               src={submission.imageDataUrl}
               alt=""
               aria-hidden="true"
-              className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-40 pointer-events-none select-none"
-            />
-            <img
-              src={submission.imageDataUrl}
-              alt={target.text}
-              className="relative z-[1] w-full max-h-[640px] object-contain block"
+              className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-35 pointer-events-none"
             />
 
-            {/* Centered bottom rounded tag (Author • Target) */}
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 max-w-[90%]">
-              <div className="photo-hud rounded-full pl-2 pr-4 py-1.5 flex items-center gap-2.5 shadow-lg">
+            {/* Top Floating Inspection Toolbar (Zoom + Tools: Pan / Arrow / Pin / Clear) */}
+            <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 max-w-[94%]">
+              <div className="photo-hud rounded-full p-1 flex items-center gap-1 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => setTool('pan')}
+                  title="Осмотр и перетаскивание при зуме"
+                  className={`px-2.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                    tool === 'pan'
+                      ? isDark
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-blue-600 text-white'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Hand className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Осмотр</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTool('arrow')}
+                  title="Проведите по фото, чтобы показать стрелкой (видят все)"
+                  className={`px-2.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                    tool === 'arrow'
+                      ? isDark
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-blue-600 text-white'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Стрелка</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTool('pin')}
+                  title="Кликните на фото, чтобы поставить метку (видят все)"
+                  className={`px-2.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                    tool === 'pin'
+                      ? isDark
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-blue-600 text-white'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Target className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Метка</span>
+                </button>
+
+                <span className="w-px h-4 bg-current opacity-15 mx-0.5" />
+
+                <button
+                  type="button"
+                  onClick={() => adjustZoom(-0.5)}
+                  disabled={zoom <= 1}
+                  className="p-1.5 rounded-full hover:bg-white/10 disabled:opacity-35 cursor-pointer transition"
+                  aria-label="Уменьшить"
+                  title="Уменьшить"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={resetView}
+                  className="px-2 py-1 rounded-full text-xs font-mono-num font-bold hover:bg-white/10 cursor-pointer transition"
+                  title="Сбросить масштаб к 100%"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => adjustZoom(0.5)}
+                  disabled={zoom >= 4}
+                  className="p-1.5 rounded-full hover:bg-white/10 disabled:opacity-35 cursor-pointer transition"
+                  aria-label="Приблизить"
+                  title="Приблизить (или крутите колёсико мыши)"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+
+                {zoom > 1 && (
+                  <button
+                    type="button"
+                    onClick={resetView}
+                    className="p-1.5 rounded-full hover:bg-white/10 cursor-pointer transition"
+                    aria-label="Сбросить зум"
+                    title="Сбросить зум"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {((isHost && hasAnnotations) || hasMyAnnotations) && (
+                  <>
+                    <span className="w-px h-4 bg-current opacity-15 mx-0.5" />
+                    <button
+                      type="button"
+                      onClick={() => onClearAnnotations(slide.slideId, !isHost)}
+                      className="p-1.5 rounded-full text-rose-400 hover:bg-rose-500/15 cursor-pointer transition"
+                      aria-label={isHost ? 'Очистить все метки' : 'Удалить мои метки'}
+                      title={isHost ? 'Очистить все стрелки и метки' : 'Удалить мои стрелки и метки'}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Zoomable & Pannable Tight Image Container + Shared SVG Overlay */}
+            <div
+              className="relative z-[1] flex items-center justify-center w-full h-full p-2"
+              style={{
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                transformOrigin: 'center center',
+                transition: isPanning ? 'none' : 'transform 140ms ease-out'
+              }}
+            >
+              <div ref={imgBoxRef} className="relative inline-block max-w-full max-h-[620px]">
+                <img
+                  src={submission.imageDataUrl}
+                  alt={target.text}
+                  draggable={false}
+                  className="block max-w-full max-h-[620px] w-auto h-auto rounded-2xl pointer-events-none"
+                />
+
+                {/* Shared Arrows & Pins Overlay (normalized 0..1000 space so exact on any monitor!) */}
+                <svg
+                  viewBox="0 0 1000 1000"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
+                >
+                  <defs>
+                    <filter id="ann-shadow" x="-20%" y="-20%" width="140%" height="140%">
+                      <feDropShadow dx="0" dy="2" stdDeviation="2.5" floodColor="#000" floodOpacity="0.65" />
+                    </filter>
+                    <marker
+                      id="arrow-tip"
+                      viewBox="0 0 12 12"
+                      refX="9"
+                      refY="6"
+                      markerWidth="6.5"
+                      markerHeight="6.5"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 1 1.5 L 10.5 6 L 1 10.5 z" fill="#FBBF24" stroke="#11131a" strokeWidth="1" />
+                    </marker>
+                  </defs>
+
+                  {annotations
+                    .filter((a) => a.kind === 'arrow' && typeof a.x2 === 'number' && typeof a.y2 === 'number')
+                    .map((a) => (
+                      <g key={a.id} filter="url(#ann-shadow)">
+                        <line
+                          x1={a.x1 * 1000}
+                          y1={a.y1 * 1000}
+                          x2={a.x2! * 1000}
+                          y2={a.y2! * 1000}
+                          stroke="#11131a"
+                          strokeWidth={11 / Math.sqrt(zoom)}
+                          strokeLinecap="round"
+                        />
+                        <line
+                          x1={a.x1 * 1000}
+                          y1={a.y1 * 1000}
+                          x2={a.x2! * 1000}
+                          y2={a.y2! * 1000}
+                          stroke="#FBBF24"
+                          strokeWidth={6.5 / Math.sqrt(zoom)}
+                          strokeLinecap="round"
+                          markerEnd="url(#arrow-tip)"
+                        />
+                      </g>
+                    ))}
+
+                  {draftArrow && (
+                    <g filter="url(#ann-shadow)" opacity="0.9">
+                      <line
+                        x1={draftArrow.x1 * 1000}
+                        y1={draftArrow.y1 * 1000}
+                        x2={draftArrow.x2 * 1000}
+                        y2={draftArrow.y2 * 1000}
+                        stroke="#FBBF24"
+                        strokeWidth={6 / Math.sqrt(zoom)}
+                        strokeDasharray="10 8"
+                        strokeLinecap="round"
+                        markerEnd="url(#arrow-tip)"
+                      />
+                    </g>
+                  )}
+                </svg>
+
+                {/* Crisp HTML Pins & Author Labels (don't stretch with aspect ratio!) */}
+                {annotations.map((a) => {
+                  if (a.kind === 'pin') {
+                    return (
+                      <div
+                        key={a.id}
+                        className="absolute pointer-events-none -translate-x-1/2 -translate-y-1/2"
+                        style={{ left: `${a.x1 * 100}%`, top: `${a.y1 * 100}%` }}
+                      >
+                        <div className="relative flex flex-col items-center">
+                          <span className="w-6 h-6 rounded-full bg-amber-400/25 border-2 border-amber-400 shadow-md flex items-center justify-center">
+                            <span className="w-2 h-2 rounded-full bg-amber-400" />
+                          </span>
+                          <span className="mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/80 text-white whitespace-nowrap shadow">
+                            {a.authorName}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  }
+                  if (a.kind === 'arrow') {
+                    return (
+                      <div
+                        key={`${a.id}-lbl`}
+                        className="absolute pointer-events-none -translate-x-1/2 -translate-y-1/2"
+                        style={{ left: `${a.x1 * 100}%`, top: `${a.y1 * 100}%` }}
+                      >
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/80 text-amber-300 whitespace-nowrap shadow">
+                          {a.authorName}
+                        </span>
+                      </div>
+                    );
+                  }
+                  return null;
+                })}
+              </div>
+            </div>
+
+            {/* Live Floating Emoji Reactions */}
+            <div className="absolute inset-0 pointer-events-none overflow-hidden z-20">
+              {reactions.map((r) => (
+                <div
+                  key={r.id}
+                  className="reaction-float absolute bottom-16 flex flex-col items-center"
+                  style={{ left: `${r.leftPct}%` }}
+                >
+                  <span className="text-2xl drop-shadow-md">{r.emoji}</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/70 text-white">
+                    {r.authorName}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Bottom Center Pill (Author • Target) + Subtle Reaction Bar on Bottom Right */}
+            <div className="absolute bottom-3.5 left-3.5 right-3.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+              <div className="photo-hud rounded-full pl-2 pr-4 py-1.5 flex items-center gap-2.5 shadow-lg max-w-full sm:max-w-[66%] pointer-events-auto">
                 {showAuthor && author ? (
                   <Avatar name={author.name} color={author.avatarColor} size="sm" />
                 ) : (
@@ -179,7 +624,7 @@ export function VotingScreen({
                     ?
                   </div>
                 )}
-                <div className="flex items-center gap-2 text-xs min-w-0">
+                <div className="flex items-center gap-2 text-[13px] min-w-0">
                   <span className="font-bold shrink-0">
                     {showAuthor && author ? author.name : 'Секретный игрок'}
                   </span>
@@ -187,18 +632,35 @@ export function VotingScreen({
                   <span className="font-medium truncate">{target.text}</span>
                 </div>
               </div>
+
+              <div className="photo-hud rounded-full px-1.5 py-1 flex items-center gap-0.5 shadow-lg pointer-events-auto">
+                {REACTION_EMOJIS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => onSendReaction(emoji)}
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-sm hover:bg-white/15 active:scale-90 cursor-pointer transition"
+                    aria-label={`Реакция ${emoji}`}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
 
+          {/* RIGHT (4 cols): Unified Judging Panel */}
           <aside className="lg:col-span-4 flex flex-col gap-4 justify-between">
             <div className="glass-panel p-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 {showAuthor && author ? (
                   <>
                     <Avatar name={author.name} color={author.avatarColor} size="lg" />
-                    <div className="min-w-0 leading-tight">
-                      <div className="text-xs text-[var(--text-muted)] font-medium">Находка игрока</div>
-                      <div className="text-base font-extrabold truncate">{author.name}</div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-xs text-[var(--text-muted)] font-medium leading-none">
+                        Находка игрока
+                      </div>
+                      <div className="text-[17px] font-extrabold truncate leading-tight">{author.name}</div>
                     </div>
                   </>
                 ) : (
@@ -210,9 +672,11 @@ export function VotingScreen({
                     >
                       ?
                     </div>
-                    <div className="min-w-0 leading-tight">
-                      <div className="text-xs text-[var(--text-muted)] font-medium">Анонимный режим</div>
-                      <div className="text-base font-extrabold">Секретный игрок</div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-xs text-[var(--text-muted)] font-medium leading-none">
+                        Анонимный режим
+                      </div>
+                      <div className="text-[17px] font-extrabold leading-tight">Секретный игрок</div>
                     </div>
                   </>
                 )}
@@ -224,7 +688,7 @@ export function VotingScreen({
               </div>
             </div>
 
-            <div className="glass-panel p-4 space-y-2.5">
+            <div className="glass-panel p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wide">
                   Где это найдено
@@ -259,52 +723,54 @@ export function VotingScreen({
                   zoom={4.2}
                 />
               ) : (
-                <div className="sub-panel h-28 flex flex-col items-center justify-center gap-1.5 text-xs text-[var(--text-muted)] text-center px-4">
+                <div className="sub-panel h-28 flex flex-col items-center justify-center gap-1.5 text-[13px] text-[var(--text-muted)] text-center px-4">
                   <MapPin className="w-4 h-4 opacity-60" />
                   <span>Точка на карте не указана</span>
                 </div>
               )}
 
-              <div className="px-1 leading-snug">
-                <div className="text-sm font-bold truncate">
+              <div className="px-1 space-y-1">
+                <div className="text-[15px] font-bold truncate leading-snug">
                   {submission.location.city || 'Локация не распознана'}
                 </div>
                 {submission.location.address && (
-                  <div className="text-xs text-[var(--text-muted)] truncate">{submission.location.address}</div>
+                  <div className="text-[13px] text-[var(--text-muted)] truncate leading-snug">
+                    {submission.location.address}
+                  </div>
                 )}
               </div>
             </div>
 
-            <div className="glass-panel p-4 space-y-3.5 flex-1 flex flex-col justify-between">
-              <div className="space-y-3">
+            <div className="glass-panel p-4 space-y-4 flex-1 flex flex-col justify-between">
+              <div className="space-y-3.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wide">
                     Оценка кадра
                   </span>
-                  <span className="text-xs text-[var(--text-muted)]">
+                  <span className="text-[13px] text-[var(--text-muted)]">
                     Оценили: <b className="font-mono-num text-[var(--text)]">{voteVals.length}/{eligibleVoters.length}</b>
                   </span>
                 </div>
 
                 {isOwnSlide ? (
-                  <div className="sub-panel p-4 text-center space-y-1.5">
-                    <div className="text-xs font-bold">Это ваш снимок</div>
-                    <div className="text-xs text-[var(--text-muted)]">
+                  <div className="sub-panel p-4 text-center space-y-2">
+                    <div className="text-[13px] font-bold">Это ваш снимок</div>
+                    <div className="text-[13px] text-[var(--text-muted)]">
                       За себя голосовать нельзя — ждём оценки друзей
                     </div>
-                    <div className="pt-1 flex items-center justify-center gap-4 text-xs font-mono-num font-bold">
+                    <div className="pt-1 flex items-center justify-center gap-4 text-[13px] font-mono-num font-bold">
                       <span className="text-emerald-500">👍 {upCount}</span>
                       <span className="text-rose-400">👎 {downCount}</span>
                       <span className="text-amber-400">👑 {slide.mvpVoters.length}</span>
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => onCastVote(slide.slideId, myVote === 'up' ? null : 'up')}
-                        className={`py-2.5 px-3 rounded-2xl text-[12.5px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition ${
+                        className={`py-2.5 px-3 rounded-2xl text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition ${
                           myVote === 'up' ? 'btn-vote-up-active' : 'btn-glass'
                         }`}
                       >
@@ -316,7 +782,7 @@ export function VotingScreen({
                       <button
                         type="button"
                         onClick={() => onCastVote(slide.slideId, myVote === 'down' ? null : 'down')}
-                        className={`py-2.5 px-3 rounded-2xl text-[12.5px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition ${
+                        className={`py-2.5 px-3 rounded-2xl text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition ${
                           myVote === 'down' ? 'btn-vote-down-active' : 'btn-glass'
                         }`}
                       >
@@ -329,7 +795,7 @@ export function VotingScreen({
                     <button
                       type="button"
                       onClick={() => onToggleMvp(slide.slideId)}
-                      className={`w-full py-2.5 px-3 rounded-2xl text-[12.5px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition ${
+                      className={`w-full py-2.5 px-3 rounded-2xl text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition ${
                         myMvp ? 'btn-vote-mvp-active' : 'btn-glass'
                       }`}
                     >
@@ -349,7 +815,7 @@ export function VotingScreen({
                       return (
                         <div
                           key={voter.id}
-                          className={`px-2 py-1 rounded-full text-[11px] inline-flex items-center gap-1.5 ${
+                          className={`px-2.5 py-1 rounded-full text-xs inline-flex items-center gap-1.5 ${
                             voted
                               ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-400/30'
                               : 'sub-panel text-[var(--text-muted)]'
@@ -392,14 +858,14 @@ export function VotingScreen({
                   <button
                     type="button"
                     onClick={onNextSlide}
-                    className="btn-primary flex-1 py-2.5 px-4 text-[12.5px] inline-flex items-center justify-center gap-2"
+                    className="btn-primary flex-1 py-2.5 px-4 text-[13px] inline-flex items-center justify-center gap-2"
                   >
                     <span>{nextLabel}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
               ) : (
-                <div className="pt-3 border-t border-[var(--border)] text-center text-xs text-[var(--text-muted)]">
+                <div className="pt-3 border-t border-[var(--border)] text-center text-[13px] text-[var(--text-muted)]">
                   Хост переключит на следующий кадр, когда все оценят
                 </div>
               )}

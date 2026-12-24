@@ -226,6 +226,38 @@ io.on('connection', (socket) => {
     if (room) broadcastRoom(room.code);
   });
 
+  socket.on(
+    'voting:addAnnotation',
+    (payload: {
+      slideId: string;
+      kind: 'arrow' | 'pin';
+      x1: number;
+      y1: number;
+      x2?: number;
+      y2?: number;
+    }) => {
+      const room = rooms.addSlideAnnotation(socket.id, payload);
+      if (room) broadcastRoom(room.code);
+    }
+  );
+
+  socket.on('voting:clearAnnotations', (payload: { slideId: string; onlyMine?: boolean }) => {
+    const room = rooms.clearSlideAnnotations(socket.id, payload?.slideId || '', Boolean(payload?.onlyMine));
+    if (room) broadcastRoom(room.code);
+  });
+
+  socket.on('voting:react', (payload: { emoji: string }) => {
+    const ctx = rooms.getBySocket(socket.id);
+    if (!ctx || ctx.room.phase !== 'voting') return;
+    const allowed = ['😂', '🔥', '👀', '🤯', '👏'];
+    if (!allowed.includes(payload?.emoji)) return;
+    io.to(ctx.room.code).emit('voting:reaction', {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      emoji: payload.emoji,
+      authorName: ctx.player.name
+    });
+  });
+
   socket.on('host:revealSlide', () => {
     const room = rooms.revealSlide(socket.id);
     if (room) broadcastRoom(room.code);

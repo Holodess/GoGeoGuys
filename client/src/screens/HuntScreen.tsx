@@ -289,12 +289,18 @@ export function HuntScreen({
 
   const bindScreenStream = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
+      const displayOpts = {
         video: {
           displaySurface: 'browser'
         } as MediaTrackConstraints,
-        audio: false
-      });
+        audio: false,
+        preferCurrentTab: false,
+        selfBrowserSurface: 'exclude',
+        surfaceSwitching: 'include'
+      };
+      const stream = await navigator.mediaDevices.getDisplayMedia(
+        displayOpts as DisplayMediaStreamOptions
+      );
 
       streamRef.current?.getTracks().forEach((tr) => tr.stop());
       streamRef.current = stream;
@@ -435,16 +441,18 @@ export function HuntScreen({
     }
 
     try {
-      const w = isBingo && settings.bingoSize === 4 ? 388 : 358;
-      const h = isBingo ? 470 : 410;
+      const w = isBingo && settings.bingoSize === 4 ? 392 : 368;
+      const h = isBingo ? 500 : 520;
       const pipWin = await window.documentPictureInPicture.requestWindow({ width: w, height: h });
 
+      // Position top-left right over the Google Maps search box so it's tidy and never covers the map center
       try {
-        const left = Math.max(0, Math.round((window.screen.availWidth - w) / 2));
-        const top = Math.max(0, window.screen.availHeight - h - 24);
+        const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
+        const left = (scr.availLeft || 0) + 12;
+        const top = (scr.availTop || 0) + 84;
         pipWin.moveTo(left, top);
       } catch {
-        // browser manages position
+        // browser manages default position
       }
 
       Array.from(document.styleSheets).forEach((sheet) => {
@@ -569,26 +577,26 @@ export function HuntScreen({
       )}
 
       <div className="app-container mx-auto space-y-5">
-        {/* Calm Top Status Header */}
-        <header className="glass-panel px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 min-w-0">
+        {/* Calm Top Status Header (with generous spacing & optically centered chip) */}
+        <header className="glass-panel px-5 py-3.5 flex flex-wrap items-center justify-between gap-3.5">
+          <div className="flex flex-wrap items-center gap-3.5 min-w-0">
             <div
-              className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
                 isDark ? 'bg-white/[0.07] text-slate-100 border border-white/[0.10]' : 'btn-primary'
               }`}
             >
               <Globe className="w-4 h-4" />
             </div>
-            <div className="leading-tight">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-sm tracking-tight">GoGeoGuys</span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/25">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  ИГРА ИДЁТ
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="font-bold text-[15px] tracking-tight leading-none">GoGeoGuys</span>
+                <span className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold leading-none bg-emerald-500/15 text-emerald-500 border border-emerald-500/25">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                  <span className="translate-y-[0.5px]">ИГРА ИДЁТ</span>
                 </span>
                 {ruleBadges.length > 0 && (
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold leading-none ${
                       isDark ? 'bg-white/[0.07] text-slate-300' : 'bg-slate-100 text-slate-700'
                     }`}
                   >
@@ -596,7 +604,7 @@ export function HuntScreen({
                   </span>
                 )}
               </div>
-              <div className="text-xs text-[var(--text-muted)]">
+              <div className="text-[13px] text-[var(--text-muted)] leading-none">
                 {isBingo
                   ? `Бинго ${settings.bingoSize}×${settings.bingoSize}${isLockout ? ' • Захват клеток' : ''} • #${room.code}`
                   : `Комната #${room.code}`}
@@ -644,15 +652,15 @@ export function HuntScreen({
           </div>
         )}
 
-        {/* CALM, CRYSTAL-CLEAR 3-STEP LAUNCH HERO (Zero loud yellow border overload!) */}
+        {/* CALM, CRYSTAL-CLEAR 3-STEP LAUNCH HERO */}
         <section className="glass-panel p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-500">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-emerald-500 leading-none">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                 <span>Таймер уже пошёл — подключитесь к Google Картам</span>
               </div>
-              <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
+              <h1 className="text-[19px] sm:text-[21px] font-extrabold tracking-tight leading-snug">
                 {settings.geoScope === 'world'
                   ? 'Как начать поиск за 10 секунд'
                   : `Поиск в локации: ${geoLabel}`}
@@ -665,10 +673,10 @@ export function HuntScreen({
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {/* Step 1 */}
-            <div className="sub-panel p-4 flex flex-col justify-between gap-3.5">
-              <div className="space-y-1.5">
+            <div className="sub-panel p-4 flex flex-col justify-between gap-4">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span
                     className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
@@ -683,17 +691,17 @@ export function HuntScreen({
                   >
                     {pipContainer ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : '1'}
                   </span>
-                  <span className="text-[11px] font-medium text-[var(--text-muted)]">Шаг 1</span>
+                  <span className="text-xs font-medium text-[var(--text-muted)]">Шаг 1</span>
                 </div>
-                <div className="text-sm font-bold leading-snug">Вынесите плавающий виджет</div>
-                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                <div className="text-[15px] font-bold leading-snug">Вынесите плавающий виджет</div>
+                <p className="text-[13px] text-[var(--text-muted)] leading-relaxed">
                   Окошко повиснет поверх браузера и поедет с вами в Google Карты.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={openFloatingPiP}
-                className={`${currentStep === 1 ? 'btn-primary' : 'btn-glass'} w-full py-2.5 px-4 text-xs inline-flex items-center justify-center gap-2`}
+                className={`${currentStep === 1 ? 'btn-primary' : 'btn-glass'} w-full py-2.5 px-4 text-[13px] inline-flex items-center justify-center gap-2`}
               >
                 <PictureInPicture2 className="w-4 h-4" />
                 <span>{pipContainer ? 'Виджет открыт' : 'Открыть виджет'}</span>
@@ -701,8 +709,8 @@ export function HuntScreen({
             </div>
 
             {/* Step 2 */}
-            <div className="sub-panel p-4 flex flex-col justify-between gap-3.5">
-              <div className="space-y-1.5">
+            <div className="sub-panel p-4 flex flex-col justify-between gap-4">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span
                     className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
@@ -717,10 +725,10 @@ export function HuntScreen({
                   >
                     {openedMaps ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : '2'}
                   </span>
-                  <span className="text-[11px] font-medium text-[var(--text-muted)]">Шаг 2</span>
+                  <span className="text-xs font-medium text-[var(--text-muted)]">Шаг 2</span>
                 </div>
-                <div className="text-sm font-bold leading-snug">Откройте Google Maps</div>
-                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                <div className="text-[15px] font-bold leading-snug">Откройте Google Maps</div>
+                <p className="text-[13px] text-[var(--text-muted)] leading-relaxed">
                   {settings.geoScope === 'world'
                     ? 'Откроется карта мира, а виджет останется прямо поверх неё.'
                     : `Карта сразу откроется на зоне «${geoLabel}» — виджет останется сверху.`}
@@ -729,7 +737,7 @@ export function HuntScreen({
               <button
                 type="button"
                 onClick={handleOpenMaps}
-                className={`${currentStep === 2 ? 'btn-primary' : 'btn-glass'} w-full py-2.5 px-4 text-xs inline-flex items-center justify-center gap-2`}
+                className={`${currentStep === 2 ? 'btn-primary' : 'btn-glass'} w-full py-2.5 px-4 text-[13px] inline-flex items-center justify-center gap-2`}
               >
                 <span>
                   {openedMaps
@@ -743,8 +751,8 @@ export function HuntScreen({
             </div>
 
             {/* Step 3 */}
-            <div className="sub-panel p-4 flex flex-col justify-between gap-3.5">
-              <div className="space-y-1.5">
+            <div className="sub-panel p-4 flex flex-col justify-between gap-4">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span
                     className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
@@ -759,17 +767,17 @@ export function HuntScreen({
                   >
                     {hasStream ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : '3'}
                   </span>
-                  <span className="text-[11px] font-medium text-[var(--text-muted)]">Шаг 3</span>
+                  <span className="text-xs font-medium text-[var(--text-muted)]">Шаг 3</span>
                 </div>
-                <div className="text-sm font-bold leading-snug">Привяжите вкладку Maps</div>
-                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                <div className="text-[15px] font-bold leading-snug">Привяжите вкладку Maps</div>
+                <p className="text-[13px] text-[var(--text-muted)] leading-relaxed">
                   Выберите вкладку Google Карт в списке браузера и снимайте находки кнопкой в виджете.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={bindScreenStream}
-                className={`${currentStep === 3 ? 'btn-primary' : 'btn-glass'} w-full py-2.5 px-4 text-xs inline-flex items-center justify-center gap-2`}
+                className={`${currentStep === 3 ? 'btn-primary' : 'btn-glass'} w-full py-2.5 px-4 text-[13px] inline-flex items-center justify-center gap-2`}
               >
                 <Camera className="w-4 h-4" />
                 <span>{hasStream ? 'Сменить вкладку' : 'Привязать вкладку'}</span>

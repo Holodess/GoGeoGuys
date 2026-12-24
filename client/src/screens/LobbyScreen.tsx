@@ -164,9 +164,9 @@ export function LobbyScreen({
   return (
     <div className="app-bg px-4 py-5 sm:px-6">
       <div className="app-container mx-auto space-y-4">
-        {/* UNIFIED COMPACT ROOM HEADER (Variant 3: Brand + Players + Invite + Start) */}
-        <header className="glass-panel px-4 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 min-w-0">
+        {/* UNIFIED COMPACT ROOM HEADER (generous breathing room) */}
+        <header className="glass-panel px-5 py-3.5 flex flex-wrap items-center justify-between gap-3.5">
+          <div className="flex flex-wrap items-center gap-3.5 min-w-0">
             <button
               type="button"
               onClick={onLeave}
@@ -177,17 +177,17 @@ export function LobbyScreen({
               <LogOut className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-3 shrink-0">
               <div
-                className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${
+                className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
                   isDark ? 'bg-amber-400/15 text-amber-400 border border-amber-400/30' : 'btn-primary'
                 }`}
               >
                 <Globe className="w-4 h-4" />
               </div>
-              <div className="leading-tight">
-                <div className="font-extrabold text-sm tracking-tight">GoGeoGuys</div>
-                <div className="text-xs font-mono-num text-[var(--text-muted)]">
+              <div className="space-y-1">
+                <div className="font-extrabold text-[15px] tracking-tight leading-none">GoGeoGuys</div>
+                <div className="text-[12.5px] font-mono-num text-[var(--text-muted)] leading-none">
                   #{room.code} • {isHost ? 'Хост' : 'Игрок'}
                 </div>
               </div>
@@ -275,7 +275,7 @@ export function LobbyScreen({
           {/* LEFT COLUMN (5 cols): STEP 1 — MATCH SETTINGS */}
           <section className="lg:col-span-5 glass-panel p-5 space-y-4">
             <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-3">
                 <span
                   className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 ${
                     isDark ? 'bg-amber-400 text-slate-950' : 'bg-blue-600 text-white'
@@ -283,23 +283,23 @@ export function LobbyScreen({
                 >
                   1
                 </span>
-                <div>
-                  <h2 className="text-base font-extrabold leading-tight">Настройки матча</h2>
-                  <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                <div className="space-y-1">
+                  <h2 className="text-[17px] font-extrabold leading-none">Настройки матча</h2>
+                  <p className="text-[13px] text-[var(--text-muted)] leading-snug">
                     {isHost ? 'Выберите режим, карту и время' : 'Параметры задаёт хост комнаты'}
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* 2 Tactile Mode Cards (Общий список vs Бинго — NO Rounds!) */}
-            <div className={`space-y-2.5 ${!isHost ? 'opacity-85 pointer-events-none' : ''}`}>
+            {/* 2 Tactile Mode Cards */}
+            <div className={`space-y-3 ${!isHost ? 'opacity-85 pointer-events-none' : ''}`}>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => onUpdateSettings({ mode: 'list' })}
                   aria-pressed={settings.mode === 'list'}
-                  className={`p-3.5 rounded-2xl border text-left transition cursor-pointer flex flex-col gap-1.5 ${
+                  className={`p-3.5 rounded-2xl border text-left transition cursor-pointer flex flex-col gap-2 ${
                     settings.mode === 'list'
                       ? isDark
                         ? 'bg-amber-400/10 border-amber-400/60'
@@ -308,7 +308,7 @@ export function LobbyScreen({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold inline-flex items-center gap-1.5">
+                    <span className="text-[15px] font-bold inline-flex items-center gap-1.5">
                       <List className="w-4 h-4 shrink-0" />
                       <span>Общий список</span>
                     </span>
@@ -324,7 +324,7 @@ export function LobbyScreen({
                       {settings.mode === 'list' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                     </span>
                   </div>
-                  <span className="text-xs text-[var(--text-muted)] leading-snug">
+                  <span className="text-[13px] text-[var(--text-muted)] leading-snug">
                     Ищете любые цели в свободном порядке
                   </span>
                 </button>
@@ -333,7 +333,7 @@ export function LobbyScreen({
                   type="button"
                   onClick={() => onUpdateSettings({ mode: 'bingo' })}
                   aria-pressed={settings.mode === 'bingo'}
-                  className={`p-3.5 rounded-2xl border text-left transition cursor-pointer flex flex-col gap-1.5 ${
+                  className={`p-3.5 rounded-2xl border text-left transition cursor-pointer flex flex-col gap-2 ${
                     settings.mode === 'bingo'
                       ? isDark
                         ? 'bg-amber-400/10 border-amber-400/60'
@@ -342,7 +342,7 @@ export function LobbyScreen({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold inline-flex items-center gap-1.5">
+                    <span className="text-[15px] font-bold inline-flex items-center gap-1.5">
                       <LayoutGrid className="w-4 h-4 shrink-0" />
                       <span>Бинго</span>
                     </span>
@@ -358,17 +358,17 @@ export function LobbyScreen({
                       {settings.mode === 'bingo' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                     </span>
                   </div>
-                  <span className="text-xs text-[var(--text-muted)] leading-snug">
+                  <span className="text-[13px] text-[var(--text-muted)] leading-snug">
                     Сетка целей, каждая линия даёт +2 балла
                   </span>
                 </button>
               </div>
 
-              {/* Clean 2-row Bingo Sub-panel (no awkward wrap!) */}
+              {/* Clean 2-row Bingo Sub-panel */}
               {isBingo && (
-                <div className="sub-panel p-3.5 divide-y divide-[var(--border)]">
-                  <div className="flex items-center justify-between gap-3 pb-2.5">
-                    <span className="text-xs font-semibold">Размер поля</span>
+                <div className="sub-panel p-4 divide-y divide-[var(--border)]">
+                  <div className="flex items-center justify-between gap-3 pb-3">
+                    <span className="text-[13.5px] font-semibold">Размер поля</span>
                     <div
                       className={`inline-grid grid-cols-3 p-0.5 rounded-full ${
                         isDark ? 'bg-[#12151E] border border-white/[0.08]' : 'bg-slate-200/75'
@@ -393,10 +393,10 @@ export function LobbyScreen({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pt-2.5">
-                    <div className="min-w-0 leading-snug">
-                      <div className="text-xs font-semibold">Захват клеток (Lockout)</div>
-                      <div className="text-[11px] text-[var(--text-muted)]">
+                  <div className="flex items-center justify-between gap-3 pt-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-[13.5px] font-semibold leading-snug">Захват клеток (Lockout)</div>
+                      <div className="text-xs text-[var(--text-muted)] leading-snug">
                         Кто первый снял цель — забирает клетку себе
                       </div>
                     </div>
@@ -412,12 +412,12 @@ export function LobbyScreen({
               )}
             </div>
 
-            {/* Island 1: Geography & Challenges (liked by user, now with direct Country select + Random!) */}
-            <div className={`sub-panel p-4 space-y-3 ${!isHost ? 'opacity-85 pointer-events-none' : ''}`}>
+            {/* Island 1: Geography & Challenges */}
+            <div className={`sub-panel p-4 space-y-3.5 ${!isHost ? 'opacity-85 pointer-events-none' : ''}`}>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold">Где ищем и челленджи</span>
+                <span className="text-[13.5px] font-bold">Где ищем и челленджи</span>
                 <span
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold leading-none ${
                     settings.geoScope === 'world'
                       ? isDark
                         ? 'bg-white/[0.07] text-slate-300'
@@ -518,12 +518,12 @@ export function LobbyScreen({
                 </div>
               )}
 
-              {/* Challenges (OFF by default!) */}
-              <div className="space-y-2.5 pt-1">
+              {/* Challenges (comfortable breathing room between title & subtitle) */}
+              <div className="space-y-3.5 pt-1">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 leading-snug">
-                    <div className="text-xs font-semibold">Без столиц</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-[13.5px] font-semibold leading-snug">Без столиц</div>
+                    <div className="text-xs text-[var(--text-muted)] leading-snug">
                       Ищем только в обычных городах и провинции
                     </div>
                   </div>
@@ -538,9 +538,9 @@ export function LobbyScreen({
 
                 {settings.geoScope !== 'country' && (
                   <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 leading-snug">
-                      <div className="text-xs font-semibold">Новая страна для каждой цели</div>
-                      <div className="text-[11px] text-[var(--text-muted)]">
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-[13.5px] font-semibold leading-snug">Новая страна для каждой цели</div>
+                      <div className="text-xs text-[var(--text-muted)] leading-snug">
                         Нельзя сдавать два кадра из одной страны
                       </div>
                     </div>
@@ -558,11 +558,11 @@ export function LobbyScreen({
               </div>
             </div>
 
-            {/* Island 2: Timer & Voting Options (Default 10 min, toggles OFF by default!) */}
-            <div className={`sub-panel p-4 space-y-3 ${!isHost ? 'opacity-85 pointer-events-none' : ''}`}>
+            {/* Island 2: Timer & Voting Options */}
+            <div className={`sub-panel p-4 space-y-3.5 ${!isHost ? 'opacity-85 pointer-events-none' : ''}`}>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold">Время и оценка</span>
-                <span className="text-xs font-mono-num font-bold text-[var(--text-muted)]">
+                <span className="text-[13.5px] font-bold">Время и оценка</span>
+                <span className="text-[13px] font-mono-num font-bold text-[var(--text-muted)]">
                   {settings.timerMinutes} мин
                 </span>
               </div>
@@ -601,10 +601,10 @@ export function LobbyScreen({
                 />
               </div>
 
-              <div className="space-y-2.5 pt-1">
+              <div className="space-y-3.5 pt-1">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 leading-snug">
-                    <div className="text-xs font-semibold flex items-center gap-1.5 flex-wrap">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-[13.5px] font-semibold leading-snug flex items-center gap-1.5 flex-wrap">
                       <span>После 1-го финиша оставить</span>
                       {settings.fastFinishEnabled && (
                         <input
@@ -623,7 +623,7 @@ export function LobbyScreen({
                       )}
                       <span>{settings.fastFinishEnabled ? 'мин' : `${settings.fastFinishMinutes} мин`}</span>
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
+                    <div className="text-xs text-[var(--text-muted)] leading-snug">
                       Ускоряет концовку, когда первый игрок всё нашёл
                     </div>
                   </div>
@@ -637,9 +637,11 @@ export function LobbyScreen({
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 leading-snug">
-                    <div className="text-xs font-semibold">Анонимная оценка кадров</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">Имена авторов скрыты до голосования</div>
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-[13.5px] font-semibold leading-snug">Анонимная оценка кадров</div>
+                    <div className="text-xs text-[var(--text-muted)] leading-snug">
+                      Имена авторов скрыты до голосования
+                    </div>
                   </div>
                   <SwitchControl
                     checked={settings.anonymousVoting}
@@ -653,11 +655,11 @@ export function LobbyScreen({
             </div>
           </section>
 
-          {/* RIGHT COLUMN (7 cols — extra spacious for Bingo Grid!): STEP 2 — TARGETS + FRIEND IDEAS */}
+          {/* RIGHT COLUMN (7 cols): STEP 2 — TARGETS + FRIEND IDEAS */}
           <div className="lg:col-span-7 flex flex-col gap-4">
             <section className="glass-panel p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-3">
                   <span
                     className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 ${
                       targetsReady
@@ -669,14 +671,14 @@ export function LobbyScreen({
                   >
                     {targetsReady ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : '2'}
                   </span>
-                  <div>
-                    <h2 className="text-base font-extrabold leading-tight">
+                  <div className="space-y-1">
+                    <h2 className="text-[17px] font-extrabold leading-none">
                       {isBingo ? `Поле Бинго ${settings.bingoSize}×${settings.bingoSize}` : 'Список целей'}{' '}
-                      <span className="font-mono-num text-sm font-semibold text-[var(--text-muted)]">
+                      <span className="font-mono-num text-[15px] font-semibold text-[var(--text-muted)]">
                         {isBingo ? `${Math.min(room.targets.length, bingoNeed)}/${bingoNeed}` : `(${room.targets.length})`}
                       </span>
                     </h2>
-                    <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                    <p className="text-[13px] text-[var(--text-muted)] leading-snug">
                       {isHost
                         ? 'Выберите готовый пак в 1 клик или добавьте свои цели'
                         : 'Финальный набор собирает хост — вы можете предложить идеи ниже'}
@@ -909,17 +911,17 @@ export function LobbyScreen({
               {isHost ? (
                 <>
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold inline-flex items-center gap-1.5">
+                    <span className="text-[15px] font-bold inline-flex items-center gap-1.5">
                       <Lightbulb className="w-4 h-4 text-amber-400" />
                       <span>Идеи друзей</span>
                     </span>
-                    <span className="text-xs text-[var(--text-muted)]">
+                    <span className="text-[13px] text-[var(--text-muted)]">
                       {pluralRu(pendingIdeas.length, 'предложение', 'предложения', 'предложений')}
                     </span>
                   </div>
 
                   {pendingIdeas.length === 0 ? (
-                    <div className="text-xs text-[var(--text-muted)] py-2">
+                    <div className="text-[13px] text-[var(--text-muted)] py-1.5">
                       Пока нет новых предложений — друзья могут накидывать идеи прямо со своих экранов.
                     </div>
                   ) : (

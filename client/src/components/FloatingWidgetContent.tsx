@@ -1,4 +1,4 @@
-import { Camera, Check, Globe, Link2, Lock, RefreshCw, Upload } from 'lucide-react';
+import { Camera, Check, Globe, Link2, Lock, MonitorUp, RefreshCw, Upload } from 'lucide-react';
 import { LocationInfo, Player, RoomSettings, Submission, TargetItem, ThemeMode } from '../types';
 import { Avatar } from './Avatar';
 import { formatTimeSec } from '../lib/location';
@@ -109,15 +109,15 @@ export function FloatingWidgetContent({
   return (
     <div
       data-theme={theme}
-      className={`photo-hud rounded-[26px] p-3.5 space-y-2.5 relative overflow-hidden w-full ${
+      className={`photo-hud rounded-[26px] p-4 space-y-3 relative overflow-hidden w-full ${
         isDark ? 'text-slate-100' : 'text-slate-900'
       }`}
     >
       {shutterFlash && <div className="cam-flash absolute inset-0 bg-white pointer-events-none z-30" />}
 
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Header with optically centered status pill */}
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
           <span
             className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
               isDark ? 'bg-white/10 text-slate-200' : 'btn-primary'
@@ -125,15 +125,15 @@ export function FloatingWidgetContent({
           >
             <Globe className="w-3.5 h-3.5" />
           </span>
-          <span className="font-bold text-xs tracking-tight">GoGeoGuys</span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-500">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            ИДЁТ
+          <span className="font-bold text-[13px] tracking-tight leading-none">GoGeoGuys</span>
+          <span className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold leading-none bg-emerald-500/15 text-emerald-500">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <span className="translate-y-[0.5px]">ИДЁТ</span>
           </span>
         </div>
 
         <span
-          className={`px-2.5 py-0.5 rounded-full font-mono-num text-xs font-bold shrink-0 ${
+          className={`px-2.5 py-1 rounded-full font-mono-num text-xs font-bold leading-none shrink-0 ${
             remainingSec <= 60
               ? 'bg-rose-500/20 text-rose-400 border border-rose-400/40'
               : isDark
@@ -145,10 +145,10 @@ export function FloatingWidgetContent({
         </span>
       </div>
 
-      {/* Calm Active Geo / Challenge Reminder (only when non-default) */}
+      {/* Active Geo / Challenge Reminder */}
       {(ruleBadges.length > 0 || completedLines.length > 0) && !pendingReplace && (
         <div
-          className={`rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] ${
+          className={`rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs ${
             isDark ? 'bg-white/[0.05] text-slate-300' : 'bg-slate-100 text-slate-700'
           }`}
         >
@@ -166,20 +166,20 @@ export function FloatingWidgetContent({
       {/* Inline Retake Confirmation */}
       {pendingReplace ? (
         <div className="space-y-2.5">
-          <div className="flex items-center gap-1.5 text-xs font-bold">
-            <RefreshCw className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-blue-600'}`} />
+          <div className="flex items-center gap-1.5 text-[13px] font-bold">
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-amber-400' : 'text-blue-600'}`} />
             <span className="truncate">Заменить кадр: «{pendingReplace.targetText}»?</span>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
-              <div className="text-[10px] text-[var(--text-muted)] font-medium">Было</div>
+              <div className="text-[11px] text-[var(--text-muted)] font-medium">Было</div>
               <div className="rounded-xl overflow-hidden aspect-video bg-black/30 border border-[var(--border)]">
                 <img src={pendingReplace.oldImage} alt="Старый" className="w-full h-full object-cover" />
               </div>
             </div>
             <div className="space-y-1">
-              <div className={`text-[10px] font-semibold ${isDark ? 'text-amber-400' : 'text-blue-600'}`}>
+              <div className={`text-[11px] font-semibold ${isDark ? 'text-amber-400' : 'text-blue-600'}`}>
                 Новый кадр
               </div>
               <div className="rounded-xl overflow-hidden aspect-video bg-black/30 border border-[var(--accent)]">
@@ -199,14 +199,14 @@ export function FloatingWidgetContent({
         </div>
       ) : (
         <>
-          {/* Targets: Compact Calm Bingo Mini-Grid OR Classic Pills */}
+          {/* Targets: Bingo Mini-Grid OR Full-Text Vertical List */}
           {isBingo ? (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-medium text-[var(--text-muted)] truncate">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold leading-snug truncate" title={selectedTarget?.text}>
                   {selectedTarget ? selectedTarget.text : 'Выберите клетку'}
                 </span>
-                <span className="font-mono-num font-bold text-emerald-500 shrink-0 ml-2">
+                <span className="font-mono-num font-bold text-emerald-500 shrink-0">
                   {doneCount}/{activeTargets.length}
                 </span>
               </div>
@@ -248,10 +248,10 @@ export function FloatingWidgetContent({
                       disabled={isOtherLocked}
                       onClick={() => onSelectTarget(t.id)}
                       title={isOtherLocked ? `${t.text} (забрал ${otherOwner?.name || 'игрок'})` : t.text}
-                      className={`p-1.5 rounded-xl border text-left transition flex flex-col justify-between min-h-[44px] cursor-pointer ${cellCls}${selectedRing}`}
+                      className={`p-1.5 rounded-xl border text-left transition flex flex-col justify-between min-h-[46px] cursor-pointer ${cellCls}${selectedRing}`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-[10px] font-mono-num opacity-60">{idx + 1}</span>
+                        <span className="text-[10.5px] font-mono-num opacity-60">{idx + 1}</span>
                         {isMine && (
                           <span className="text-emerald-500 inline-flex items-center gap-0.5">
                             {inLine && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
@@ -265,66 +265,68 @@ export function FloatingWidgetContent({
                           </span>
                         )}
                       </div>
-                      <span className="text-[10.5px] font-semibold truncate block">{t.shortLabel}</span>
+                      <span className="text-[11px] font-semibold truncate block">{t.shortLabel}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
           ) : (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11.5px]">
-                <span className="font-medium text-[var(--text-muted)]">Текущая цель</span>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[var(--text-muted)]">Цели охоты</span>
                 <span className={`font-semibold font-mono-num ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
                   {doneCount}/{activeTargets.length}
                 </span>
               </div>
 
-              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                {activeTargets.map((t) => {
+              {/* Vertical full-text list so long multi-word targets fit cleanly! */}
+              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5 overscroll-contain">
+                {activeTargets.map((t, idx) => {
                   const isDone = myCapturedMap.has(t.id);
                   const isSelected = selectedTargetId === t.id;
-                  let pillCls = '';
+
+                  let rowCls = isDark
+                    ? 'bg-white/[0.045] border-white/[0.08] text-slate-200 hover:bg-white/[0.09]'
+                    : 'bg-white border-slate-200/90 text-slate-800 hover:bg-slate-50';
 
                   if (isDone) {
-                    pillCls = isDark
-                      ? 'bg-emerald-500/[0.18] text-emerald-300 border border-emerald-400/35'
-                      : 'bg-emerald-500 text-white border border-emerald-400';
-                  } else if (isSelected) {
-                    pillCls = isDark
-                      ? 'bg-amber-400 text-slate-950 font-semibold border border-amber-300'
-                      : 'bg-blue-600 text-white font-semibold border border-blue-500';
-                  } else {
-                    pillCls = isDark
-                      ? 'bg-white/[0.07] text-slate-200 border border-white/[0.11] hover:bg-white/[0.12]'
-                      : 'bg-[#eef2f7] text-slate-700 border border-slate-200 hover:bg-slate-200/80';
+                    rowCls = isDark
+                      ? 'bg-emerald-500/[0.14] border-emerald-500/35 text-emerald-100'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-950';
                   }
 
-                  const ring =
-                    isSelected && isDone
-                      ? isDark
-                        ? ' ring-1 ring-amber-400'
-                        : ' ring-1 ring-blue-500 ring-offset-1'
-                      : '';
+                  const selectedRing = isSelected
+                    ? isDark
+                      ? ' ring-1.5 ring-amber-400 border-amber-400/70'
+                      : ' ring-1.5 ring-blue-600 border-blue-600'
+                    : '';
 
                   return (
                     <button
                       key={t.id}
                       type="button"
                       onClick={() => onSelectTarget(t.id)}
-                      className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition ${pillCls}${ring}`}
-                      title={t.text}
+                      className={`w-full px-3 py-2 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer transition ${rowCls}${selectedRing}`}
                     >
-                      {isDone && (
-                        <span
-                          className={`w-3.5 h-3.5 rounded-full inline-flex items-center justify-center ${
-                            isDark ? 'bg-emerald-400 text-slate-950' : 'bg-white text-emerald-600'
-                          }`}
-                        >
-                          <Check className="w-2.5 h-2.5 stroke-[3]" />
-                        </span>
-                      )}
-                      <span>{t.shortLabel}</span>
+                      <span
+                        className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[11px] font-mono-num font-bold ${
+                          isDone
+                            ? 'bg-emerald-500 text-white'
+                            : isSelected
+                              ? isDark
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'bg-blue-600 text-white'
+                              : isDark
+                                ? 'bg-white/10 text-slate-300'
+                                : 'bg-slate-200/80 text-slate-600'
+                        }`}
+                      >
+                        {isDone ? <Check className="w-3 h-3 stroke-[3]" /> : idx + 1}
+                      </span>
+                      <span className="text-[13px] font-medium leading-snug break-words flex-1 min-w-0">
+                        {t.text}
+                      </span>
                     </button>
                   );
                 })}
@@ -339,7 +341,7 @@ export function FloatingWidgetContent({
                 type="button"
                 disabled={selectedLockedByOther}
                 onClick={onCaptureClick}
-                className="btn-primary w-full py-2.5 px-4 text-[12.5px] inline-flex items-center justify-center gap-2"
+                className="btn-primary w-full py-2.5 px-4 text-[13px] inline-flex items-center justify-center gap-2"
               >
                 <Camera className="w-4 h-4" />
                 <span>
@@ -354,7 +356,7 @@ export function FloatingWidgetContent({
               <button
                 type="button"
                 onClick={onBindStream}
-                className="btn-primary w-full py-2.5 px-4 text-[12.5px] inline-flex items-center justify-center gap-2"
+                className="btn-primary w-full py-2.5 px-4 text-[13px] inline-flex items-center justify-center gap-2"
               >
                 <Camera className="w-4 h-4" />
                 <span>Привязать вкладку Maps</span>
@@ -362,14 +364,14 @@ export function FloatingWidgetContent({
             )}
           </div>
 
-          {/* OCR Location & Quick Link Paste */}
+          {/* OCR Location + Quick Link + Switch Tab */}
           <div
             className={`rounded-2xl p-2 flex items-center justify-between gap-2 ${
               isDark ? 'bg-white/[0.04] border border-white/[0.08]' : 'bg-[#f1f5f9] border border-slate-200/80'
             }`}
           >
             <div className="min-w-0 leading-tight pl-1">
-              <div className="text-[11px] font-medium flex items-center gap-1.5 truncate">
+              <div className="text-xs font-medium flex items-center gap-1.5 truncate">
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
                     ocrBusy
@@ -383,10 +385,21 @@ export function FloatingWidgetContent({
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {hasStream && (
+                <button
+                  type="button"
+                  onClick={onBindStream}
+                  className="btn-glass p-1.5"
+                  title="Выбрать другую вкладку Google Maps"
+                  aria-label="Сменить привязанную вкладку"
+                >
+                  <MonitorUp className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onPasteLinkClick}
-                className="btn-glass px-2.5 py-1 text-[11px] inline-flex items-center gap-1"
+                className="btn-glass px-2.5 py-1 text-[11.5px] inline-flex items-center gap-1"
                 title="Вставить ссылку из Google Maps для точного пина"
               >
                 <Link2 className="w-3 h-3" />
@@ -397,19 +410,20 @@ export function FloatingWidgetContent({
                 onClick={onUploadFileClick}
                 className="btn-glass p-1.5"
                 title="Загрузить скриншот файлом"
+                aria-label="Загрузить скриншот файлом"
               >
-                <Upload className="w-3 h-3" />
+                <Upload className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Live Friends */}
-          <div className={`pt-2 border-t space-y-1.5 ${isDark ? 'border-white/[0.08]' : 'border-slate-300/60'}`}>
-            <div className="text-[11px] font-semibold text-[var(--text-muted)]">Друзья</div>
+          {/* Live Friends (slightly larger, clearer typography) */}
+          <div className={`pt-2.5 border-t space-y-2 ${isDark ? 'border-white/[0.08]' : 'border-slate-300/60'}`}>
+            <div className="text-xs font-semibold text-[var(--text-muted)]">Друзья</div>
             {otherPlayers.length === 0 ? (
-              <div className="text-[11px] text-[var(--text-muted)]">Вы пока один в комнате</div>
+              <div className="text-[12.5px] text-[var(--text-muted)]">Вы пока один в комнате</div>
             ) : (
-              <div className="space-y-1 max-h-20 overflow-y-auto pr-0.5">
+              <div className="space-y-1.5 max-h-24 overflow-y-auto pr-0.5 overscroll-contain">
                 {otherPlayers.map((p) => {
                   const pCount = allSubmissions.filter(
                     (s) => s.playerId === p.id && activeTargetIds.has(s.targetId)
@@ -422,18 +436,18 @@ export function FloatingWidgetContent({
                       : 'в поиске';
 
                   return (
-                    <div key={p.id} className="flex items-center justify-between gap-2 text-[11.5px]">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                    <div key={p.id} className="flex items-center justify-between gap-2 text-[13px]">
+                      <div className="flex items-center gap-2 min-w-0">
                         <Avatar name={p.name} color={p.avatarColor} size="xs" />
                         <span className="font-semibold shrink-0">{p.name}</span>
                         <span className="text-[var(--text-muted)] truncate">• {statusText}</span>
                       </div>
                       <span
-                        className={`font-mono-num font-bold shrink-0 px-2 py-0.5 rounded-full text-[10.5px] ${
+                        className={`font-mono-num font-bold shrink-0 px-2.5 py-0.5 rounded-full text-xs ${
                           p.finishedHunt
                             ? 'bg-emerald-500/15 text-emerald-500'
                             : isDark
-                              ? 'bg-white/[0.08] text-slate-300'
+                              ? 'bg-white/[0.08] text-slate-200'
                               : 'bg-white text-slate-700 border border-slate-200'
                         }`}
                       >

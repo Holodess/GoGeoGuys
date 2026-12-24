@@ -52,6 +52,19 @@ export interface Submission {
   elapsedSec: number;
 }
 
+export interface SlideAnnotation {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorColor: string;
+  kind: 'arrow' | 'pin';
+  x1: number; // normalized 0..1 relative to image
+  y1: number;
+  x2?: number; // for arrow tip
+  y2?: number;
+  createdAt: number;
+}
+
 export interface SlideVoteState {
   slideId: string;
   submissionId: string;
@@ -59,6 +72,7 @@ export interface SlideVoteState {
   playerId: string;
   votes: Record<string, 'up' | 'down'>;
   mvpVoters: string[];
+  annotations: SlideAnnotation[];
 }
 
 export interface Player {
