@@ -5,12 +5,10 @@ import {
   Check,
   Globe,
   Hand,
-  Link2,
   Lock,
   MonitorUp,
   RefreshCw,
   Trash2,
-  Upload,
   X,
   ZoomIn,
   ZoomOut
@@ -28,7 +26,7 @@ import { Avatar } from './Avatar';
 import { formatTimeSec } from '../lib/location';
 import { getActiveRuleBadges } from '../lib/geoCatalog';
 import { getCompletedLinesForIndices } from '../lib/bingo';
-import { buildSleekArrowPath, cropZoomedImage, extractPlayerColor } from '../lib/annotations';
+import { buildUniformArrow, cropZoomedImage, extractPlayerColor } from '../lib/annotations';
 
 export interface PendingReplaceData {
   targetId: string;
@@ -61,8 +59,6 @@ interface FloatingWidgetContentProps {
   allSubmissions: Submission[];
   allTargets: TargetItem[];
   hasStream: boolean;
-  ocrBusy: boolean;
-  lastLocation: LocationInfo | null;
   shutterFlash: boolean;
   pendingReplace: PendingReplaceData | null;
   pendingAnnotate: PendingAnnotateData | null;
@@ -70,8 +66,6 @@ interface FloatingWidgetContentProps {
   onCaptureClick: () => void;
   onCaptureWithAnnotateClick: () => void;
   onBindStream: () => void;
-  onPasteLinkClick: () => void;
-  onUploadFileClick: () => void;
   onCancelReplace: () => void;
   onConfirmReplace: () => void;
   onCancelAnnotate: () => void;
@@ -93,8 +87,6 @@ export function FloatingWidgetContent({
   allSubmissions,
   allTargets,
   hasStream,
-  ocrBusy,
-  lastLocation,
   shutterFlash,
   pendingReplace,
   pendingAnnotate,
@@ -102,8 +94,6 @@ export function FloatingWidgetContent({
   onCaptureClick,
   onCaptureWithAnnotateClick,
   onBindStream,
-  onPasteLinkClick,
-  onUploadFileClick,
   onCancelReplace,
   onConfirmReplace,
   onCancelAnnotate,
@@ -182,10 +172,6 @@ export function FloatingWidgetContent({
     isLockout &&
     Boolean(lockoutOwnerByTarget.get(selectedTargetId)) &&
     lockoutOwnerByTarget.get(selectedTargetId)?.playerId !== playerId;
-
-  const displayCity = ocrBusy
-    ? 'Считываем адрес…'
-    : selectedSub?.location?.city || lastLocation?.city || 'Адрес считает OCR или вставьте ссылку';
 
   const gridColsClass =
     settings.bingoSize === 2 ? 'grid-cols-2' : settings.bingoSize === 4 ? 'grid-cols-4' : 'grid-cols-3';
@@ -289,17 +275,30 @@ export function FloatingWidgetContent({
           </span>
         </div>
 
-        <span
-          className={`px-2.5 py-1 rounded-full font-mono-num text-xs font-bold leading-none shrink-0 ${
-            remainingSec <= 60
-              ? 'bg-rose-500/20 text-rose-400 border border-rose-400/40'
-              : isDark
-                ? 'bg-white/[0.08] text-slate-100 border border-white/[0.12]'
-                : 'bg-white/90 text-slate-900 border border-slate-200'
-          }`}
-        >
-          {formatTimeSec(remainingSec)}
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {hasStream && (
+            <button
+              type="button"
+              onClick={onBindStream}
+              className="btn-glass p-1.5"
+              title="Выбрать другую вкладку Google Maps"
+              aria-label="Сменить привязанную вкладку"
+            >
+              <MonitorUp className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <span
+            className={`px-2.5 py-1 rounded-full font-mono-num text-xs font-bold leading-none shrink-0 ${
+              remainingSec <= 60
+                ? 'bg-rose-500/20 text-rose-400 border border-rose-400/40'
+                : isDark
+                  ? 'bg-white/[0.08] text-slate-100 border border-white/[0.12]'
+                  : 'bg-white/90 text-slate-900 border border-slate-200'
+            }`}
+          >
+            {formatTimeSec(remainingSec)}
+          </span>
+        </div>
       </div>
 
       {/* Helpful 1-line drag tip inside PiP (so widget doesn't cover Google's yellow Pegman!) */}
@@ -456,44 +455,50 @@ export function FloatingWidgetContent({
                 </filter>
               </defs>
               {editArrows.map((a, i) => {
-                const d = buildSleekArrowPath(
+                const arrow = buildUniformArrow(
                   a.x1 * previewSize.w,
                   a.y1 * previewSize.h,
                   (a.x2 ?? a.x1) * previewSize.w,
                   (a.y2 ?? a.y1) * previewSize.h,
-                  1.3
+                  1.25
                 );
-                return d ? (
-                  <path
+                return arrow ? (
+                  <g
                     key={i}
-                    d={d}
-                    fill={myAccentHex}
-                    stroke="rgba(255,255,255,0.6)"
-                    strokeWidth="0.9"
+                    fill="none"
+                    stroke={myAccentHex}
+                    strokeWidth={arrow.strokeWidth}
+                    strokeLinecap="round"
                     strokeLinejoin="round"
                     filter="url(#pip-arrow-shadow)"
-                  />
+                  >
+                    <path d={arrow.shaftPath} />
+                    <path d={arrow.headPath} />
+                  </g>
                 ) : null;
               })}
               {draftArrow &&
                 (() => {
-                  const d = buildSleekArrowPath(
+                  const arrow = buildUniformArrow(
                     draftArrow.x1 * previewSize.w,
                     draftArrow.y1 * previewSize.h,
                     draftArrow.x2 * previewSize.w,
                     draftArrow.y2 * previewSize.h,
-                    1.3
+                    1.25
                   );
-                  return d ? (
-                    <path
-                      d={d}
-                      fill={myAccentHex}
-                      fillOpacity="0.88"
-                      stroke="rgba(255,255,255,0.65)"
-                      strokeWidth="0.9"
+                  return arrow ? (
+                    <g
+                      fill="none"
+                      stroke={myAccentHex}
+                      strokeOpacity="0.9"
+                      strokeWidth={arrow.strokeWidth}
+                      strokeLinecap="round"
                       strokeLinejoin="round"
                       filter="url(#pip-arrow-shadow)"
-                    />
+                    >
+                      <path d={arrow.shaftPath} />
+                      <path d={arrow.headPath} />
+                    </g>
                   ) : null;
                 })()}
             </svg>
@@ -635,7 +640,7 @@ export function FloatingWidgetContent({
                 </span>
               </div>
 
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5 overscroll-contain">
+              <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-0.5 overscroll-contain">
                 {activeTargets.map((t, idx) => {
                   const isDone = myCapturedMap.has(t.id);
                   const isSelected = selectedTargetId === t.id;
@@ -688,22 +693,22 @@ export function FloatingWidgetContent({
             </div>
           )}
 
-          {/* Primary Capture Row: 1-click instant capture OR Capture + Zoom/Arrow! */}
-          <div className="space-y-1">
+          {/* Primary Capture Row: Equal 50/50 side-by-side buttons */}
+          <div>
             {hasStream ? (
-              <div className="flex items-center gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   disabled={selectedLockedByOther}
                   onClick={onCaptureClick}
-                  className="btn-primary flex-1 py-2.5 px-4 text-[13px] inline-flex items-center justify-center gap-2"
+                  className="btn-primary w-full py-2.5 px-3 text-[12.5px] inline-flex items-center justify-center gap-1.5"
                 >
-                  <Camera className="w-4 h-4" />
-                  <span>
+                  <Camera className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
                     {selectedLockedByOther
-                      ? 'Клетка занята'
+                      ? 'Занято'
                       : selectedSub
-                        ? 'Переснять кадр'
+                        ? 'Переснять'
                         : 'Снять кадр'}
                   </span>
                 </button>
@@ -711,11 +716,11 @@ export function FloatingWidgetContent({
                   type="button"
                   disabled={selectedLockedByOther}
                   onClick={onCaptureWithAnnotateClick}
-                  className="btn-glass py-2.5 px-3 text-xs inline-flex items-center gap-1 shrink-0"
-                  title="Снять кадр, приблизить и отметить стрелкой перед отправкой"
+                  className="btn-glass w-full py-2.5 px-3 text-[12.5px] inline-flex items-center justify-center gap-1.5"
+                  title="Снять кадр, приблизить объект и указать на него стрелкой перед отправкой"
                 >
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                  <span>Стрелка</span>
+                  <ArrowUpRight className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Снять и отметить</span>
                 </button>
               </div>
             ) : (
@@ -728,59 +733,6 @@ export function FloatingWidgetContent({
                 <span>Привязать вкладку Maps</span>
               </button>
             )}
-          </div>
-
-          {/* OCR Location + Quick Link + Switch Tab */}
-          <div
-            className={`rounded-2xl p-2 flex items-center justify-between gap-2 ${
-              isDark ? 'bg-white/[0.04] border border-white/[0.08]' : 'bg-[#f1f5f9] border border-slate-200/80'
-            }`}
-          >
-            <div className="min-w-0 leading-tight pl-1">
-              <div className="text-xs font-medium flex items-center gap-1.5 truncate">
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    ocrBusy
-                      ? 'bg-amber-400 animate-pulse'
-                      : selectedSub?.location?.city
-                        ? 'bg-emerald-500'
-                        : 'bg-slate-400'
-                  }`}
-                />
-                <span className="truncate">{displayCity}</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              {hasStream && (
-                <button
-                  type="button"
-                  onClick={onBindStream}
-                  className="btn-glass p-1.5"
-                  title="Выбрать другую вкладку Google Maps"
-                  aria-label="Сменить привязанную вкладку"
-                >
-                  <MonitorUp className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onPasteLinkClick}
-                className="btn-glass px-2.5 py-1 text-[11.5px] inline-flex items-center gap-1"
-                title="Вставить ссылку из Google Maps для точного пина"
-              >
-                <Link2 className="w-3 h-3" />
-                <span>Ссылка</span>
-              </button>
-              <button
-                type="button"
-                onClick={onUploadFileClick}
-                className="btn-glass p-1.5"
-                title="Загрузить скриншот файлом"
-                aria-label="Загрузить скриншот файлом"
-              >
-                <Upload className="w-3.5 h-3.5" />
-              </button>
-            </div>
           </div>
 
           {/* Live Friends */}

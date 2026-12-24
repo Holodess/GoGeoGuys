@@ -120,8 +120,6 @@ export function HuntScreen({
   const [hasStream, setHasStream] = useState(false);
   const [showManualTools, setShowManualTools] = useState(false);
   const [shutterFlash, setShutterFlash] = useState(false);
-  const [ocrBusy, setOcrBusy] = useState(false);
-  const [lastLocation, setLastLocation] = useState<LocationInfo | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [linkInput, setLinkInput] = useState('');
   const [pipContainer, setPipContainer] = useState<HTMLElement | null>(() => getPipWindow().mount);
@@ -233,7 +231,6 @@ export function HuntScreen({
       initialAnnotations?: SubmissionAnnotationDraft[]
     ) => {
       onSubmitPhoto({ targetId, imageDataUrl, location, initialAnnotations });
-      setLastLocation(location);
       showTempStatus(location.city ? `Кадр сохранён (${location.city})` : 'Кадр сохранён!');
 
       const nextOpen = activeTargets.find((t) => {
@@ -271,7 +268,6 @@ export function HuntScreen({
       setShutterFlash(true);
       setTimeout(() => setShutterFlash(false), 420);
 
-      setOcrBusy(true);
       let detectedLoc: LocationInfo = emptyLocation();
       try {
         const ocrRes = rawCanvasForOcr
@@ -279,10 +275,9 @@ export function HuntScreen({
           : await detectLocationFromDataUrl(finalImageDataUrl);
         if (ocrRes) {
           detectedLoc = ocrRes;
-          setLastLocation(ocrRes);
         }
-      } finally {
-        setOcrBusy(false);
+      } catch {
+        // silent background OCR
       }
 
       if (openAnnotator) {
@@ -393,7 +388,6 @@ export function HuntScreen({
         lng: parsed.lng ?? null,
         mapsUrl: parsed.mapsUrl || rawUrl.trim()
       };
-      setLastLocation(nextLoc);
 
       const existing = mySubMap.get(selectedTargetId);
       if (existing) {
@@ -409,23 +403,6 @@ export function HuntScreen({
     },
     [mySubMap, selectedTargetId, onSubmitPhoto, showTempStatus]
   );
-
-  const handlePasteLinkClick = useCallback(async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text && (text.includes('google.com/maps') || text.includes('maps.app') || text.includes('yandex'))) {
-        await applyMapsUrlToCurrent(text);
-        return;
-      }
-    } catch {
-      // fall through
-    }
-    const targetWin = getPipWindow().win || window;
-    const entered = targetWin.prompt('Вставьте ссылку из адресной строки Google Maps:');
-    if (entered) {
-      await applyMapsUrlToCurrent(entered);
-    }
-  }, [applyMapsUrlToCurrent]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -473,8 +450,10 @@ export function HuntScreen({
     }
 
     try {
-      const w = isBingo && settings.bingoSize === 4 ? 392 : 368;
-      const h = isBingo ? 500 : 520;
+      // +30% wider (~480px) and +40% taller (~720px, safely clamped to screen height)
+      const w = isBingo && settings.bingoSize === 4 ? 500 : 480;
+      const maxAvailH = Math.max(540, (window.screen?.availHeight || 900) - 96);
+      const h = Math.min(maxAvailH, isBingo ? 690 : 720);
       const pipWin = await window.documentPictureInPicture.requestWindow({ width: w, height: h });
 
       // Position top-left right over the Google Maps search box so it's tidy and never covers the map center
@@ -588,8 +567,6 @@ export function HuntScreen({
       allSubmissions={room.submissions}
       allTargets={room.targets}
       hasStream={hasStream}
-      ocrBusy={ocrBusy}
-      lastLocation={lastLocation}
       shutterFlash={shutterFlash}
       pendingReplace={pipContainer ? pendingReplace : null}
       pendingAnnotate={pendingAnnotate}
@@ -597,8 +574,6 @@ export function HuntScreen({
       onCaptureClick={() => captureFromStream(false)}
       onCaptureWithAnnotateClick={() => captureFromStream(true)}
       onBindStream={bindScreenStream}
-      onPasteLinkClick={handlePasteLinkClick}
-      onUploadFileClick={() => fileInputRef.current?.click()}
       onCancelReplace={() => setPendingReplace(null)}
       onConfirmReplace={confirmReplaceNow}
       onCancelAnnotate={() => setPendingAnnotate(null)}

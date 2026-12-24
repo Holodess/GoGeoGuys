@@ -22,7 +22,7 @@ import { RoomState, ThemeMode } from '../types';
 import { socket } from '../lib/socket';
 import { formatTimeSec } from '../lib/location';
 import { getActiveRuleBadges } from '../lib/geoCatalog';
-import { buildSleekArrowPath, extractPlayerColor } from '../lib/annotations';
+import { buildUniformArrow, extractPlayerColor } from '../lib/annotations';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { WorldPinMap } from '../components/WorldPinMap';
@@ -557,14 +557,14 @@ export function VotingScreen({
                   className="block max-w-full max-h-[620px] w-auto h-auto rounded-2xl pointer-events-none"
                 />
 
-                {/* Smooth Single-Path Player-Colored Arrows (1:1 pixel viewBox — zero distortion or double outline!) */}
+                {/* Clean Uniform-Thickness Round-Cap Player-Colored Arrows */}
                 <svg
                   viewBox={`0 0 ${imgSize.w} ${imgSize.h}`}
                   className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
                 >
                   <defs>
                     <filter id="sleek-arrow-glow" x="-25%" y="-25%" width="150%" height="150%">
-                      <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#000000" floodOpacity="0.55" />
+                      <feDropShadow dx="0" dy="1.5" stdDeviation="2.6" floodColor="#000000" floodOpacity="0.65" />
                     </filter>
                   </defs>
 
@@ -572,47 +572,53 @@ export function VotingScreen({
                     .filter((a) => a.kind === 'arrow' && typeof a.x2 === 'number' && typeof a.y2 === 'number')
                     .map((a) => {
                       const col = extractPlayerColor(a.authorColor);
-                      const d = buildSleekArrowPath(
+                      const arrow = buildUniformArrow(
                         a.x1 * imgSize.w,
                         a.y1 * imgSize.h,
                         a.x2! * imgSize.w,
                         a.y2! * imgSize.h,
                         zoom
                       );
-                      if (!d) return null;
+                      if (!arrow) return null;
                       return (
-                        <path
+                        <g
                           key={a.id}
-                          d={d}
-                          fill={col}
-                          stroke="rgba(255,255,255,0.55)"
-                          strokeWidth={1 / Math.sqrt(zoom)}
+                          fill="none"
+                          stroke={col}
+                          strokeWidth={arrow.strokeWidth}
+                          strokeLinecap="round"
                           strokeLinejoin="round"
                           filter="url(#sleek-arrow-glow)"
-                        />
+                        >
+                          <path d={arrow.shaftPath} />
+                          <path d={arrow.headPath} />
+                        </g>
                       );
                     })}
 
                   {draftArrow &&
                     (() => {
-                      const d = buildSleekArrowPath(
+                      const arrow = buildUniformArrow(
                         draftArrow.x1 * imgSize.w,
                         draftArrow.y1 * imgSize.h,
                         draftArrow.x2 * imgSize.w,
                         draftArrow.y2 * imgSize.h,
                         zoom
                       );
-                      if (!d) return null;
+                      if (!arrow) return null;
                       return (
-                        <path
-                          d={d}
-                          fill={myAccentHex}
-                          fillOpacity="0.88"
-                          stroke="rgba(255,255,255,0.65)"
-                          strokeWidth={1 / Math.sqrt(zoom)}
+                        <g
+                          fill="none"
+                          stroke={myAccentHex}
+                          strokeOpacity="0.9"
+                          strokeWidth={arrow.strokeWidth}
+                          strokeLinecap="round"
                           strokeLinejoin="round"
                           filter="url(#sleek-arrow-glow)"
-                        />
+                        >
+                          <path d={arrow.shaftPath} />
+                          <path d={arrow.headPath} />
+                        </g>
                       );
                     })()}
                 </svg>

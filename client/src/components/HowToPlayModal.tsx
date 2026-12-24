@@ -114,7 +114,7 @@ export function HowToPlayModal({ open, theme, onClose }: HowToPlayModalProps) {
             <div className="space-y-1">
               <div className="text-[15px] font-bold">3. Снимайте находки (можно сразу со стрелкой и зумом)</div>
               <p className="text-[13px] text-[var(--text-muted)] leading-relaxed">
-                Увидели нужный объект — жмите <b>«Снять кадр»</b> для мгновенного сохранения или <b>«+ Стрелка»</b>,
+                Увидели нужный объект — жмите <b>«Снять кадр»</b> для мгновенного сохранения или <b>«Снять и отметить»</b>,
                 чтобы перед отправкой приблизить объект и указать на него стрелочкой.
               </p>
             </div>

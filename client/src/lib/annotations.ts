@@ -7,59 +7,51 @@ export function extractPlayerColor(avatarColor?: string): string {
   return match ? match[0] : '#FBBF24';
 }
 
+export interface UniformArrowGeometry {
+  shaftPath: string;
+  headPath: string;
+  strokeWidth: number;
+}
+
 /**
- * Builds ONE unified smooth SVG path for a modern tapered arrow (zero seam between shaft and head!).
- * Coordinates (x1,y1) -> (x2,y2) are in real pixel space (e.g. width x height of the image box).
+ * Builds a clean, constant-thickness round-cap vector arrow (Figma / Apple Markup style).
+ * Zero taper, zero double-outline seam, crisp at any length or zoom level.
  */
-export function buildSleekArrowPath(
+export function buildUniformArrow(
   x1: number,
   y1: number,
   x2: number,
   y2: number,
   scale = 1
-): string | null {
+): UniformArrowGeometry | null {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const len = Math.hypot(dx, dy);
-  if (len < 10) return null;
+  if (len < 12) return null;
 
   const ux = dx / len;
   const uy = dy / len;
-  // Perpendicular unit vector
   const px = -uy;
   const py = ux;
 
   const s = 1 / Math.sqrt(Math.max(1, scale));
-  const headLen = Math.min(len * 0.42, 22 * s);
-  const headHalfW = Math.min(len * 0.24, 11 * s);
-  const neckHalfW = 3.2 * s;
-  const tailHalfW = 1.6 * s;
+  const strokeWidth = Number((4.5 * s).toFixed(2));
+  const headLen = Math.min(len * 0.36, 17 * s);
+  const headSpread = Math.min(len * 0.25, 11.5 * s);
 
   const bx = x2 - ux * headLen;
   const by = y2 - uy * headLen;
-  // Slight inward notch at the base of the arrowhead for a refined Figma/Miro look
-  const notchX = bx + ux * (headLen * 0.14);
-  const notchY = by + uy * (headLen * 0.14);
-
-  const pTailL = [x1 + px * tailHalfW, y1 + py * tailHalfW];
-  const pTailR = [x1 - px * tailHalfW, y1 - py * tailHalfW];
-  const pNeckL = [notchX + px * neckHalfW, notchY + py * neckHalfW];
-  const pNeckR = [notchX - px * neckHalfW, notchY - py * neckHalfW];
-  const pWingL = [bx + px * headHalfW, by + py * headHalfW];
-  const pWingR = [bx - px * headHalfW, by - py * headHalfW];
+  const wingLx = bx + px * headSpread;
+  const wingLy = by + py * headSpread;
+  const wingRx = bx - px * headSpread;
+  const wingRy = by - py * headSpread;
 
   const f = (n: number) => n.toFixed(1);
-  return [
-    `M ${f(pTailL[0])} ${f(pTailL[1])}`,
-    `L ${f(pNeckL[0])} ${f(pNeckL[1])}`,
-    `L ${f(pWingL[0])} ${f(pWingL[1])}`,
-    `L ${f(x2)} ${f(y2)}`,
-    `L ${f(pWingR[0])} ${f(pWingR[1])}`,
-    `L ${f(pNeckR[0])} ${f(pNeckR[1])}`,
-    `L ${f(pTailR[0])} ${f(pTailR[1])}`,
-    `A ${f(tailHalfW)} ${f(tailHalfW)} 0 0 1 ${f(pTailL[0])} ${f(pTailL[1])}`,
-    'Z'
-  ].join(' ');
+  return {
+    shaftPath: `M ${f(x1)} ${f(y1)} L ${f(x2)} ${f(y2)}`,
+    headPath: `M ${f(wingLx)} ${f(wingLy)} L ${f(x2)} ${f(y2)} L ${f(wingRx)} ${f(wingRy)}`,
+    strokeWidth
+  };
 }
 
 /**
