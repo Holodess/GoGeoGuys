@@ -22,6 +22,7 @@ import { RoomState, ThemeMode } from '../types';
 import { socket } from '../lib/socket';
 import { formatTimeSec } from '../lib/location';
 import { getActiveRuleBadges } from '../lib/geoCatalog';
+import { buildSleekArrowPath, extractPlayerColor } from '../lib/annotations';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { WorldPinMap } from '../components/WorldPinMap';
@@ -42,6 +43,7 @@ interface VotingScreenProps {
     y2?: number;
   }) => void;
   onClearAnnotations: (slideId: string, onlyMine?: boolean) => void;
+  onSetSharedView: (payload: { slideId: string; zoom: number; panX: number; panY: number }) => void;
   onSendReaction: (emoji: string) => void;
   onRevealSlide: () => void;
   onNextSlide: () => void;
@@ -68,6 +70,7 @@ export function VotingScreen({
   onToggleMvp,
   onAddAnnotation,
   onClearAnnotations,
+  onSetSharedView,
   onSendReaction,
   onRevealSlide,
   onNextSlide,
@@ -75,6 +78,9 @@ export function VotingScreen({
 }: VotingScreenProps) {
   const isDark = theme === 'dark';
   const isHost = room.hostId === playerId;
+  const me = room.players.find((p) => p.id === playerId);
+  const myAccentHex = extractPlayerColor(me?.avatarColor);
+
   const slide = room.slides[room.currentSlideIndex];
   const submission = slide ? room.submissions.find((s) => s.id === slide.submissionId) : null;
   const target = slide ? room.targets.find((t) => t.id === slide.targetId) : null;
@@ -82,24 +88,49 @@ export function VotingScreen({
 
   const [tool, setTool] = useState<ToolMode>('pan');
   const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  // Normalized pan (-0.5..0.5 of stage dimensions) so shared zoom/pan looks identical across 1080p and 2K!
+  const [panNorm, setPanNorm] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const [draftArrow, setDraftArrow] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+  const [imgSize, setImgSize] = useState({ w: 800, h: 450 });
 
   const panStartRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
   const imgBoxRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
+  const lastSyncRef = useRef<number>(0);
 
-  // Reset zoom, pan and draft arrow whenever the slide changes
+  // Measure real rendered image dimensions so SVG arrows have true 1:1 proportions (zero stretching!)
   useEffect(() => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-    setDraftArrow(null);
-    setIsPanning(false);
-  }, [slide?.slideId]);
+    const el = imgBoxRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (w > 10 && h > 10) setImgSize({ w, h });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [slide?.slideId, submission?.id]);
 
-  // Listen to live floating reactions from room
+  // Sync shared Host zoom & pan to ALL players (and reset on slide change)
+  useEffect(() => {
+    if (!slide) return;
+    const sv = slide.sharedView;
+    if (sv) {
+      if (!isHost || !isPanning) {
+        setZoom(sv.zoom);
+        setPanNorm({ x: sv.panX, y: sv.panY });
+      }
+    } else {
+      setZoom(1);
+      setPanNorm({ x: 0, y: 0 });
+    }
+    setDraftArrow(null);
+  }, [slide?.slideId, slide?.sharedView?.zoom, slide?.sharedView?.panX, slide?.sharedView?.panY, isHost, isPanning]);
+
   useEffect(() => {
     const onReaction = (payload: { id: string; emoji: string; authorName: string }) => {
       const item: FloatingReaction = {
@@ -121,18 +152,40 @@ export function VotingScreen({
 
   const clampZoom = (z: number) => Math.max(1, Math.min(4, Math.round(z * 100) / 100));
 
-  const adjustZoom = useCallback((delta: number) => {
-    setZoom((prev) => {
-      const next = clampZoom(prev + delta);
-      if (next <= 1) setPan({ x: 0, y: 0 });
-      return next;
-    });
-  }, []);
+  const pushViewIfHost = useCallback(
+    (nextZoom: number, nextPan: { x: number; y: number }, force = false) => {
+      if (!isHost || !slide) return;
+      const now = Date.now();
+      if (!force && now - lastSyncRef.current < 90) return;
+      lastSyncRef.current = now;
+      onSetSharedView({
+        slideId: slide.slideId,
+        zoom: nextZoom,
+        panX: nextZoom <= 1 ? 0 : nextPan.x,
+        panY: nextZoom <= 1 ? 0 : nextPan.y
+      });
+    },
+    [isHost, slide, onSetSharedView]
+  );
+
+  const adjustZoom = useCallback(
+    (delta: number) => {
+      setZoom((prev) => {
+        const next = clampZoom(prev + delta);
+        const nextPan = next <= 1 ? { x: 0, y: 0 } : panNorm;
+        if (next <= 1) setPanNorm({ x: 0, y: 0 });
+        pushViewIfHost(next, nextPan, true);
+        return next;
+      });
+    },
+    [panNorm, pushViewIfHost]
+  );
 
   const resetView = useCallback(() => {
     setZoom(1);
-    setPan({ x: 0, y: 0 });
-  }, []);
+    setPanNorm({ x: 0, y: 0 });
+    pushViewIfHost(1, { x: 0, y: 0 }, true);
+  }, [pushViewIfHost]);
 
   const getNormalizedPoint = (clientX: number, clientY: number): { x: number; y: number } | null => {
     const box = imgBoxRef.current;
@@ -172,15 +225,14 @@ export function VotingScreen({
       return;
     }
 
-    // Pan tool
     if (zoom > 1) {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       setIsPanning(true);
       panStartRef.current = {
         clientX: e.clientX,
         clientY: e.clientY,
-        panX: pan.x,
-        panY: pan.y
+        panX: panNorm.x,
+        panY: panNorm.y
       };
     }
   };
@@ -195,14 +247,17 @@ export function VotingScreen({
     }
 
     if (isPanning && panStartRef.current) {
-      const dx = e.clientX - panStartRef.current.clientX;
-      const dy = e.clientY - panStartRef.current.clientY;
-      const limitX = ((stageRef.current?.clientWidth || 700) * (zoom - 1)) / 1.7;
-      const limitY = ((stageRef.current?.clientHeight || 500) * (zoom - 1)) / 1.7;
-      setPan({
-        x: Math.max(-limitX, Math.min(limitX, panStartRef.current.panX + dx)),
-        y: Math.max(-limitY, Math.min(limitY, panStartRef.current.panY + dy))
-      });
+      const stageW = stageRef.current?.clientWidth || 720;
+      const stageH = stageRef.current?.clientHeight || 500;
+      const dxNorm = (e.clientX - panStartRef.current.clientX) / stageW;
+      const dyNorm = (e.clientY - panStartRef.current.clientY) / stageH;
+      const maxNorm = Math.min(0.65, (zoom - 1) / 1.8);
+      const nextPan = {
+        x: Math.max(-maxNorm, Math.min(maxNorm, panStartRef.current.panX + dxNorm)),
+        y: Math.max(-maxNorm, Math.min(maxNorm, panStartRef.current.panY + dyNorm))
+      };
+      setPanNorm(nextPan);
+      pushViewIfHost(zoom, nextPan, false);
     }
   };
 
@@ -221,7 +276,10 @@ export function VotingScreen({
       }
       setDraftArrow(null);
     }
-    setIsPanning(false);
+    if (isPanning) {
+      setIsPanning(false);
+      pushViewIfHost(zoom, panNorm, true);
+    }
     panStartRef.current = null;
   };
 
@@ -282,6 +340,11 @@ export function VotingScreen({
           : 'cursor-grab'
         : 'cursor-default';
 
+  const stageW = stageRef.current?.clientWidth || 720;
+  const stageH = stageRef.current?.clientHeight || 500;
+  const panPxX = panNorm.x * stageW;
+  const panPxY = panNorm.y * stageH;
+
   return (
     <div className="app-bg px-4 py-5 sm:px-6">
       <div className="app-container mx-auto space-y-4">
@@ -338,7 +401,7 @@ export function VotingScreen({
 
         {/* 2-Column Stage */}
         <main className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          {/* LEFT (8 cols): Interactive Photo Stage with Zoom, Pan, Shared Arrows & Pins + Reactions */}
+          {/* LEFT (8 cols): Interactive Photo Stage with Synced Zoom, Smooth Player-Colored Arrows & Pins */}
           <section
             ref={stageRef}
             onWheel={handleStageWheel}
@@ -352,7 +415,6 @@ export function VotingScreen({
                 : 'bg-slate-900 border-2 border-white shadow-xl'
             }`}
           >
-            {/* Blurred ambient backdrop */}
             <img
               src={submission.imageDataUrl}
               alt=""
@@ -360,7 +422,7 @@ export function VotingScreen({
               className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-35 pointer-events-none"
             />
 
-            {/* Top Floating Inspection Toolbar (Zoom + Tools: Pan / Arrow / Pin / Clear) */}
+            {/* Top Floating Inspection Toolbar */}
             <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 max-w-[94%]">
               <div className="photo-hud rounded-full p-1 flex items-center gap-1 shadow-lg">
                 <button
@@ -382,7 +444,7 @@ export function VotingScreen({
                 <button
                   type="button"
                   onClick={() => setTool('arrow')}
-                  title="Проведите по фото, чтобы показать стрелкой (видят все)"
+                  title="Проведите по фото, чтобы показать стрелкой в вашем цвете (видят все)"
                   className={`px-2.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
                     tool === 'arrow'
                       ? isDark
@@ -398,7 +460,7 @@ export function VotingScreen({
                 <button
                   type="button"
                   onClick={() => setTool('pin')}
-                  title="Кликните на фото, чтобы поставить метку (видят все)"
+                  title="Кликните на фото, чтобы поставить метку в вашем цвете (видят все)"
                   className={`px-2.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
                     tool === 'pin'
                       ? isDark
@@ -419,7 +481,7 @@ export function VotingScreen({
                   disabled={zoom <= 1}
                   className="p-1.5 rounded-full hover:bg-white/10 disabled:opacity-35 cursor-pointer transition"
                   aria-label="Уменьшить"
-                  title="Уменьшить"
+                  title={isHost ? 'Уменьшить для всех' : 'Уменьшить'}
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
@@ -428,7 +490,7 @@ export function VotingScreen({
                   type="button"
                   onClick={resetView}
                   className="px-2 py-1 rounded-full text-xs font-mono-num font-bold hover:bg-white/10 cursor-pointer transition"
-                  title="Сбросить масштаб к 100%"
+                  title={isHost ? 'Общий зум для всей комнаты (клик — сброс)' : 'Сбросить масштаб к 100%'}
                 >
                   {Math.round(zoom * 100)}%
                 </button>
@@ -439,7 +501,7 @@ export function VotingScreen({
                   disabled={zoom >= 4}
                   className="p-1.5 rounded-full hover:bg-white/10 disabled:opacity-35 cursor-pointer transition"
                   aria-label="Приблизить"
-                  title="Приблизить (или крутите колёсико мыши)"
+                  title={isHost ? 'Приблизить для всей комнаты (или колёсико)' : 'Приблизить (или колёсико)'}
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
@@ -473,13 +535,13 @@ export function VotingScreen({
               </div>
             </div>
 
-            {/* Zoomable & Pannable Tight Image Container + Shared SVG Overlay */}
+            {/* Zoomable & Pannable Tight Image Container + Uniform-Pixel Sleek SVG Overlay */}
             <div
               className="relative z-[1] flex items-center justify-center w-full h-full p-2"
               style={{
-                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                transform: `translate3d(${panPxX}px, ${panPxY}px, 0) scale(${zoom})`,
                 transformOrigin: 'center center',
-                transition: isPanning ? 'none' : 'transform 140ms ease-out'
+                transition: isPanning ? 'none' : 'transform 160ms cubic-bezier(0.2, 0, 0, 1)'
               }}
             >
               <div ref={imgBoxRef} className="relative inline-block max-w-full max-h-[620px]">
@@ -487,77 +549,77 @@ export function VotingScreen({
                   src={submission.imageDataUrl}
                   alt={target.text}
                   draggable={false}
+                  onLoad={() => {
+                    if (imgBoxRef.current) {
+                      setImgSize({ w: imgBoxRef.current.offsetWidth, h: imgBoxRef.current.offsetHeight });
+                    }
+                  }}
                   className="block max-w-full max-h-[620px] w-auto h-auto rounded-2xl pointer-events-none"
                 />
 
-                {/* Shared Arrows & Pins Overlay (normalized 0..1000 space so exact on any monitor!) */}
+                {/* Smooth Single-Path Player-Colored Arrows (1:1 pixel viewBox — zero distortion or double outline!) */}
                 <svg
-                  viewBox="0 0 1000 1000"
-                  preserveAspectRatio="none"
+                  viewBox={`0 0 ${imgSize.w} ${imgSize.h}`}
                   className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
                 >
                   <defs>
-                    <filter id="ann-shadow" x="-20%" y="-20%" width="140%" height="140%">
-                      <feDropShadow dx="0" dy="2" stdDeviation="2.5" floodColor="#000" floodOpacity="0.65" />
+                    <filter id="sleek-arrow-glow" x="-25%" y="-25%" width="150%" height="150%">
+                      <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#000000" floodOpacity="0.55" />
                     </filter>
-                    <marker
-                      id="arrow-tip"
-                      viewBox="0 0 12 12"
-                      refX="9"
-                      refY="6"
-                      markerWidth="6.5"
-                      markerHeight="6.5"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 1 1.5 L 10.5 6 L 1 10.5 z" fill="#FBBF24" stroke="#11131a" strokeWidth="1" />
-                    </marker>
                   </defs>
 
                   {annotations
                     .filter((a) => a.kind === 'arrow' && typeof a.x2 === 'number' && typeof a.y2 === 'number')
-                    .map((a) => (
-                      <g key={a.id} filter="url(#ann-shadow)">
-                        <line
-                          x1={a.x1 * 1000}
-                          y1={a.y1 * 1000}
-                          x2={a.x2! * 1000}
-                          y2={a.y2! * 1000}
-                          stroke="#11131a"
-                          strokeWidth={11 / Math.sqrt(zoom)}
-                          strokeLinecap="round"
+                    .map((a) => {
+                      const col = extractPlayerColor(a.authorColor);
+                      const d = buildSleekArrowPath(
+                        a.x1 * imgSize.w,
+                        a.y1 * imgSize.h,
+                        a.x2! * imgSize.w,
+                        a.y2! * imgSize.h,
+                        zoom
+                      );
+                      if (!d) return null;
+                      return (
+                        <path
+                          key={a.id}
+                          d={d}
+                          fill={col}
+                          stroke="rgba(255,255,255,0.55)"
+                          strokeWidth={1 / Math.sqrt(zoom)}
+                          strokeLinejoin="round"
+                          filter="url(#sleek-arrow-glow)"
                         />
-                        <line
-                          x1={a.x1 * 1000}
-                          y1={a.y1 * 1000}
-                          x2={a.x2! * 1000}
-                          y2={a.y2! * 1000}
-                          stroke="#FBBF24"
-                          strokeWidth={6.5 / Math.sqrt(zoom)}
-                          strokeLinecap="round"
-                          markerEnd="url(#arrow-tip)"
-                        />
-                      </g>
-                    ))}
+                      );
+                    })}
 
-                  {draftArrow && (
-                    <g filter="url(#ann-shadow)" opacity="0.9">
-                      <line
-                        x1={draftArrow.x1 * 1000}
-                        y1={draftArrow.y1 * 1000}
-                        x2={draftArrow.x2 * 1000}
-                        y2={draftArrow.y2 * 1000}
-                        stroke="#FBBF24"
-                        strokeWidth={6 / Math.sqrt(zoom)}
-                        strokeDasharray="10 8"
-                        strokeLinecap="round"
-                        markerEnd="url(#arrow-tip)"
-                      />
-                    </g>
-                  )}
+                  {draftArrow &&
+                    (() => {
+                      const d = buildSleekArrowPath(
+                        draftArrow.x1 * imgSize.w,
+                        draftArrow.y1 * imgSize.h,
+                        draftArrow.x2 * imgSize.w,
+                        draftArrow.y2 * imgSize.h,
+                        zoom
+                      );
+                      if (!d) return null;
+                      return (
+                        <path
+                          d={d}
+                          fill={myAccentHex}
+                          fillOpacity="0.88"
+                          stroke="rgba(255,255,255,0.65)"
+                          strokeWidth={1 / Math.sqrt(zoom)}
+                          strokeLinejoin="round"
+                          filter="url(#sleek-arrow-glow)"
+                        />
+                      );
+                    })()}
                 </svg>
 
-                {/* Crisp HTML Pins & Author Labels (don't stretch with aspect ratio!) */}
+                {/* Crisp Player-Colored Pins & Author Pills */}
                 {annotations.map((a) => {
+                  const col = extractPlayerColor(a.authorColor);
                   if (a.kind === 'pin') {
                     return (
                       <div
@@ -566,10 +628,20 @@ export function VotingScreen({
                         style={{ left: `${a.x1 * 100}%`, top: `${a.y1 * 100}%` }}
                       >
                         <div className="relative flex flex-col items-center">
-                          <span className="w-6 h-6 rounded-full bg-amber-400/25 border-2 border-amber-400 shadow-md flex items-center justify-center">
-                            <span className="w-2 h-2 rounded-full bg-amber-400" />
+                          <span
+                            className="w-6 h-6 rounded-full flex items-center justify-center shadow-lg"
+                            style={{
+                              backgroundColor: `${col}33`,
+                              border: `2px solid ${col}`,
+                              boxShadow: `0 2px 10px ${col}66`
+                            }}
+                          >
+                            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: col }} />
                           </span>
-                          <span className="mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/80 text-white whitespace-nowrap shadow">
+                          <span
+                            className="mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold text-white whitespace-nowrap shadow-md"
+                            style={{ backgroundColor: 'rgba(15, 17, 23, 0.84)', border: `1px solid ${col}88` }}
+                          >
                             {a.authorName}
                           </span>
                         </div>
@@ -583,7 +655,14 @@ export function VotingScreen({
                         className="absolute pointer-events-none -translate-x-1/2 -translate-y-1/2"
                         style={{ left: `${a.x1 * 100}%`, top: `${a.y1 * 100}%` }}
                       >
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/80 text-amber-300 whitespace-nowrap shadow">
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap shadow-md"
+                          style={{
+                            backgroundColor: 'rgba(15, 17, 23, 0.84)',
+                            color: col,
+                            border: `1px solid ${col}80`
+                          }}
+                        >
                           {a.authorName}
                         </span>
                       </div>
@@ -610,7 +689,7 @@ export function VotingScreen({
               ))}
             </div>
 
-            {/* Bottom Center Pill (Author • Target) + Subtle Reaction Bar on Bottom Right */}
+            {/* Bottom Center Pill (Author • Target) + Reactions */}
             <div className="absolute bottom-3.5 left-3.5 right-3.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
               <div className="photo-hud rounded-full pl-2 pr-4 py-1.5 flex items-center gap-2.5 shadow-lg max-w-full sm:max-w-[66%] pointer-events-auto">
                 {showAuthor && author ? (

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { RoomManager } from './roomManager.js';
-import { LocationInfo, PackId, RoomSettings } from './types.js';
+import { LocationInfo, PackId, RoomSettings, SubmissionAnnotationDraft } from './types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -185,7 +185,12 @@ io.on('connection', (socket) => {
   socket.on(
     'player:submitPhoto',
     (
-      payload: { targetId: string; imageDataUrl: string; location: LocationInfo },
+      payload: {
+        targetId: string;
+        imageDataUrl: string;
+        location: LocationInfo;
+        initialAnnotations?: SubmissionAnnotationDraft[];
+      },
       cb?: (res: { ok: boolean; error?: string }) => void
     ) => {
       const result = rooms.submitPhoto(socket.id, payload);
@@ -245,6 +250,14 @@ io.on('connection', (socket) => {
     const room = rooms.clearSlideAnnotations(socket.id, payload?.slideId || '', Boolean(payload?.onlyMine));
     if (room) broadcastRoom(room.code);
   });
+
+  socket.on(
+    'voting:setView',
+    (payload: { slideId: string; zoom: number; panX: number; panY: number }) => {
+      const room = rooms.setSlideView(socket.id, payload);
+      if (room) broadcastRoom(room.code);
+    }
+  );
 
   socket.on('voting:react', (payload: { emoji: string }) => {
     const ctx = rooms.getBySocket(socket.id);

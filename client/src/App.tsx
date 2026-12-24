@@ -2,7 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, BellRing } from 'lucide-react';
 import { socket } from './lib/socket';
-import { AVATAR_GRADIENTS, LocationInfo, PackId, RoomPhase, RoomSettings, RoomState, ThemeMode } from './types';
+import {
+  AVATAR_GRADIENTS,
+  LocationInfo,
+  PackId,
+  RoomPhase,
+  RoomSettings,
+  RoomState,
+  SubmissionAnnotationDraft,
+  ThemeMode
+} from './types';
 import { closeOpenedMapsTab, closePipWindow, getPipWindow, playChime } from './lib/windowBridge';
 import { HomeScreen } from './screens/HomeScreen';
 import { LobbyScreen } from './screens/LobbyScreen';
@@ -233,7 +242,12 @@ export function App() {
   };
 
   const handleSubmitPhoto = useCallback(
-    (payload: { targetId: string; imageDataUrl: string; location: LocationInfo }) => {
+    (payload: {
+      targetId: string;
+      imageDataUrl: string;
+      location: LocationInfo;
+      initialAnnotations?: SubmissionAnnotationDraft[];
+    }) => {
       socket.emit('player:submitPhoto', payload, (res: { ok: boolean; error?: string }) => {
         if (!res.ok && res.error) setNotice(res.error);
       });
@@ -350,6 +364,7 @@ export function App() {
         onClearAnnotations={(slideId, onlyMine) =>
           socket.emit('voting:clearAnnotations', { slideId, onlyMine })
         }
+        onSetSharedView={(payload) => socket.emit('voting:setView', payload)}
         onSendReaction={(emoji) => socket.emit('voting:react', { emoji })}
         onRevealSlide={() => socket.emit('host:revealSlide')}
         onNextSlide={() => socket.emit('host:nextSlide')}

@@ -42,6 +42,14 @@ export interface LocationInfo {
   mapsUrl: string;
 }
 
+export interface SubmissionAnnotationDraft {
+  kind: 'arrow' | 'pin';
+  x1: number;
+  y1: number;
+  x2?: number;
+  y2?: number;
+}
+
 export interface Submission {
   id: string;
   targetId: string;
@@ -50,6 +58,7 @@ export interface Submission {
   location: LocationInfo;
   capturedAt: number;
   elapsedSec: number;
+  initialAnnotations?: SubmissionAnnotationDraft[];
 }
 
 export interface SlideAnnotation {
@@ -65,6 +74,12 @@ export interface SlideAnnotation {
   createdAt: number;
 }
 
+export interface SlideViewState {
+  zoom: number;
+  panX: number; // normalized -1..1
+  panY: number;
+}
+
 export interface SlideVoteState {
   slideId: string;
   submissionId: string;
@@ -73,6 +88,7 @@ export interface SlideVoteState {
   votes: Record<string, 'up' | 'down'>;
   mvpVoters: string[];
   annotations: SlideAnnotation[];
+  sharedView?: SlideViewState;
 }
 
 export interface Player {

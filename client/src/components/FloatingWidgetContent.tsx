@@ -1,15 +1,48 @@
-import { Camera, Check, Globe, Link2, Lock, MonitorUp, RefreshCw, Upload } from 'lucide-react';
-import { LocationInfo, Player, RoomSettings, Submission, TargetItem, ThemeMode } from '../types';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  Camera,
+  Check,
+  Globe,
+  Hand,
+  Link2,
+  Lock,
+  MonitorUp,
+  RefreshCw,
+  Trash2,
+  Upload,
+  X,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react';
+import {
+  LocationInfo,
+  Player,
+  RoomSettings,
+  Submission,
+  SubmissionAnnotationDraft,
+  TargetItem,
+  ThemeMode
+} from '../types';
 import { Avatar } from './Avatar';
 import { formatTimeSec } from '../lib/location';
 import { getActiveRuleBadges } from '../lib/geoCatalog';
 import { getCompletedLinesForIndices } from '../lib/bingo';
+import { buildSleekArrowPath, cropZoomedImage, extractPlayerColor } from '../lib/annotations';
 
 export interface PendingReplaceData {
   targetId: string;
   targetText: string;
   oldImage: string;
   newImage: string;
+  location: LocationInfo;
+  initialAnnotations?: SubmissionAnnotationDraft[];
+}
+
+export interface PendingAnnotateData {
+  targetId: string;
+  targetText: string;
+  imageDataUrl: string;
   location: LocationInfo;
 }
 
@@ -18,6 +51,8 @@ interface FloatingWidgetContentProps {
   remainingSec: number;
   settings: RoomSettings;
   playerId: string;
+  myAvatarColor?: string;
+  isPipMode?: boolean;
   activeTargets: TargetItem[];
   selectedTargetId: string;
   mySubmissions: Submission[];
@@ -30,13 +65,17 @@ interface FloatingWidgetContentProps {
   lastLocation: LocationInfo | null;
   shutterFlash: boolean;
   pendingReplace: PendingReplaceData | null;
+  pendingAnnotate: PendingAnnotateData | null;
   onSelectTarget: (targetId: string) => void;
   onCaptureClick: () => void;
+  onCaptureWithAnnotateClick: () => void;
   onBindStream: () => void;
   onPasteLinkClick: () => void;
   onUploadFileClick: () => void;
   onCancelReplace: () => void;
   onConfirmReplace: () => void;
+  onCancelAnnotate: () => void;
+  onConfirmAnnotate: (finalImageDataUrl: string, annotations: SubmissionAnnotationDraft[]) => void;
 }
 
 export function FloatingWidgetContent({
@@ -44,6 +83,8 @@ export function FloatingWidgetContent({
   remainingSec,
   settings,
   playerId,
+  myAvatarColor,
+  isPipMode,
   activeTargets,
   selectedTargetId,
   mySubmissions,
@@ -56,17 +97,60 @@ export function FloatingWidgetContent({
   lastLocation,
   shutterFlash,
   pendingReplace,
+  pendingAnnotate,
   onSelectTarget,
   onCaptureClick,
+  onCaptureWithAnnotateClick,
   onBindStream,
   onPasteLinkClick,
   onUploadFileClick,
   onCancelReplace,
-  onConfirmReplace
+  onConfirmReplace,
+  onCancelAnnotate,
+  onConfirmAnnotate
 }: FloatingWidgetContentProps) {
   const isDark = theme === 'dark';
   const isBingo = settings.mode === 'bingo';
   const isLockout = isBingo && settings.bingoLockout;
+  const myAccentHex = extractPlayerColor(myAvatarColor);
+
+  const [dismissDragTip, setDismissDragTip] = useState(false);
+
+  // Pre-send Annotate & Zoom editor state
+  const [editTool, setEditTool] = useState<'arrow' | 'pan'>('arrow');
+  const [editZoom, setEditZoom] = useState(1);
+  const [editPan, setEditPan] = useState({ x: 0, y: 0 }); // normalized -0.5..0.5
+  const [editArrows, setEditArrows] = useState<SubmissionAnnotationDraft[]>([]);
+  const [draftArrow, setDraftArrow] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [isPanning, setIsPanning] = useState(false);
+  const [savingAnnotate, setSavingAnnotate] = useState(false);
+  const [previewSize, setPreviewSize] = useState({ w: 320, h: 180 });
+
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const panStartRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+
+  useEffect(() => {
+    setEditTool('arrow');
+    setEditZoom(1);
+    setEditPan({ x: 0, y: 0 });
+    setEditArrows([]);
+    setDraftArrow(null);
+    setSavingAnnotate(false);
+  }, [pendingAnnotate?.imageDataUrl]);
+
+  useEffect(() => {
+    const el = previewBoxRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.offsetWidth > 10 && el.offsetHeight > 10) {
+        setPreviewSize({ w: el.offsetWidth, h: el.offsetHeight });
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [pendingAnnotate]);
 
   const myCapturedMap = new Map(mySubmissions.map((s) => [s.targetId, s]));
   const doneCount = activeTargets.filter((t) => myCapturedMap.has(t.id)).length;
@@ -105,6 +189,79 @@ export function FloatingWidgetContent({
 
   const gridColsClass =
     settings.bingoSize === 2 ? 'grid-cols-2' : settings.bingoSize === 4 ? 'grid-cols-4' : 'grid-cols-3';
+
+  // Pointer handlers for pre-send editor (coordinates relative to visible cropped viewport 0..1)
+  const getPreviewPt = (clientX: number, clientY: number) => {
+    const el = previewBoxRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
+    };
+  };
+
+  const handleEditPointerDown = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    if (editTool === 'arrow') {
+      const pt = getPreviewPt(e.clientX, e.clientY);
+      if (pt) {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        setDraftArrow({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
+      }
+      return;
+    }
+    if (editZoom > 1) {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      setIsPanning(true);
+      panStartRef.current = { clientX: e.clientX, clientY: e.clientY, panX: editPan.x, panY: editPan.y };
+    }
+  };
+
+  const handleEditPointerMove = (e: React.PointerEvent) => {
+    if (editTool === 'arrow' && draftArrow) {
+      const pt = getPreviewPt(e.clientX, e.clientY);
+      if (pt) setDraftArrow((prev) => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
+      return;
+    }
+    if (isPanning && panStartRef.current && previewBoxRef.current) {
+      const w = previewBoxRef.current.offsetWidth || 320;
+      const h = previewBoxRef.current.offsetHeight || 180;
+      const dx = (e.clientX - panStartRef.current.clientX) / (w * editZoom);
+      const dy = (e.clientY - panStartRef.current.clientY) / (h * editZoom);
+      const maxShift = (1 - 1 / editZoom) / 2;
+      setEditPan({
+        x: Math.max(-maxShift, Math.min(maxShift, panStartRef.current.panX + dx)),
+        y: Math.max(-maxShift, Math.min(maxShift, panStartRef.current.panY + dy))
+      });
+    }
+  };
+
+  const handleEditPointerUp = () => {
+    if (editTool === 'arrow' && draftArrow) {
+      if (Math.hypot(draftArrow.x2 - draftArrow.x1, draftArrow.y2 - draftArrow.y1) > 0.04) {
+        setEditArrows((prev) => [
+          ...prev.slice(-4),
+          { kind: 'arrow', x1: draftArrow.x1, y1: draftArrow.y1, x2: draftArrow.x2, y2: draftArrow.y2 }
+        ]);
+      }
+      setDraftArrow(null);
+    }
+    setIsPanning(false);
+    panStartRef.current = null;
+  };
+
+  const handleSaveAnnotated = async () => {
+    if (!pendingAnnotate || savingAnnotate) return;
+    setSavingAnnotate(true);
+    try {
+      const finalImg = await cropZoomedImage(pendingAnnotate.imageDataUrl, editZoom, editPan.x, editPan.y);
+      onConfirmAnnotate(finalImg, editArrows);
+    } finally {
+      setSavingAnnotate(false);
+    }
+  };
 
   return (
     <div
@@ -145,8 +302,27 @@ export function FloatingWidgetContent({
         </span>
       </div>
 
+      {/* Helpful 1-line drag tip inside PiP (so widget doesn't cover Google's yellow Pegman!) */}
+      {isPipMode && !dismissDragTip && !pendingAnnotate && !pendingReplace && (
+        <div
+          className={`rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] leading-snug ${
+            isDark ? 'bg-white/[0.05] text-slate-300' : 'bg-blue-50 text-slate-700'
+          }`}
+        >
+          <span>Перетащите окно влево вверх, чтобы не закрывать жёлтого человечка</span>
+          <button
+            type="button"
+            onClick={() => setDismissDragTip(true)}
+            className="p-0.5 rounded-full opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+            aria-label="Скрыть подсказку"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
       {/* Active Geo / Challenge Reminder */}
-      {(ruleBadges.length > 0 || completedLines.length > 0) && !pendingReplace && (
+      {(ruleBadges.length > 0 || completedLines.length > 0) && !pendingReplace && !pendingAnnotate && (
         <div
           className={`rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs ${
             isDark ? 'bg-white/[0.05] text-slate-300' : 'bg-slate-100 text-slate-700'
@@ -163,8 +339,187 @@ export function FloatingWidgetContent({
         </div>
       )}
 
-      {/* Inline Retake Confirmation */}
-      {pendingReplace ? (
+      {/* PRE-SEND ZOOM & ARROW EDITOR (Draw player-colored arrow + zoom-crop right before sending!) */}
+      {pendingAnnotate ? (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold truncate" title={pendingAnnotate.targetText}>
+              Отметить: {pendingAnnotate.targetText}
+            </span>
+            <span className="text-[11px] font-mono-num text-[var(--text-muted)] shrink-0">
+              {Math.round(editZoom * 100)}%
+            </span>
+          </div>
+
+          {/* Mini toolbar */}
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setEditTool('arrow')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                  editTool === 'arrow'
+                    ? isDark
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-blue-600 text-white'
+                    : 'btn-glass'
+                }`}
+              >
+                <ArrowUpRight className="w-3 h-3" />
+                <span>Стрелка</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditTool('pan')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                  editTool === 'pan'
+                    ? isDark
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-blue-600 text-white'
+                    : 'btn-glass'
+                }`}
+              >
+                <Hand className="w-3 h-3" />
+                <span>Двигать</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={editZoom <= 1}
+                onClick={() => {
+                  const next = Math.max(1, Math.round((editZoom - 0.5) * 10) / 10);
+                  setEditZoom(next);
+                  if (next <= 1) setEditPan({ x: 0, y: 0 });
+                }}
+                className="btn-glass p-1 disabled:opacity-35"
+                title="Уменьшить"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={editZoom >= 3}
+                onClick={() => {
+                  const next = Math.min(3, Math.round((editZoom + 0.5) * 10) / 10);
+                  setEditZoom(next);
+                  setEditTool('pan');
+                }}
+                className="btn-glass p-1 disabled:opacity-35"
+                title="Приблизить (обрежет кадр)"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              {editArrows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setEditArrows([])}
+                  className="btn-glass p-1 text-rose-400"
+                  title="Убрать стрелки"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Interactive preview frame */}
+          <div
+            ref={previewBoxRef}
+            onPointerDown={handleEditPointerDown}
+            onPointerMove={handleEditPointerMove}
+            onPointerUp={handleEditPointerUp}
+            onPointerCancel={handleEditPointerUp}
+            className={`relative rounded-2xl overflow-hidden aspect-video bg-black border border-[var(--border-strong)] select-none touch-none ${
+              editTool === 'arrow' ? 'cursor-crosshair' : editZoom > 1 ? 'cursor-grab' : 'cursor-default'
+            }`}
+          >
+            <img
+              src={pendingAnnotate.imageDataUrl}
+              alt={pendingAnnotate.targetText}
+              draggable={false}
+              className="w-full h-full object-cover pointer-events-none"
+              style={{
+                transform: `scale(${editZoom}) translate(${editPan.x * 100}%, ${editPan.y * 100}%)`,
+                transformOrigin: 'center center'
+              }}
+            />
+
+            <svg
+              viewBox={`0 0 ${previewSize.w} ${previewSize.h}`}
+              className="absolute inset-0 w-full h-full pointer-events-none"
+            >
+              <defs>
+                <filter id="pip-arrow-shadow" x="-25%" y="-25%" width="150%" height="150%">
+                  <feDropShadow dx="0" dy="1.5" stdDeviation="2" floodColor="#000" floodOpacity="0.6" />
+                </filter>
+              </defs>
+              {editArrows.map((a, i) => {
+                const d = buildSleekArrowPath(
+                  a.x1 * previewSize.w,
+                  a.y1 * previewSize.h,
+                  (a.x2 ?? a.x1) * previewSize.w,
+                  (a.y2 ?? a.y1) * previewSize.h,
+                  1.3
+                );
+                return d ? (
+                  <path
+                    key={i}
+                    d={d}
+                    fill={myAccentHex}
+                    stroke="rgba(255,255,255,0.6)"
+                    strokeWidth="0.9"
+                    strokeLinejoin="round"
+                    filter="url(#pip-arrow-shadow)"
+                  />
+                ) : null;
+              })}
+              {draftArrow &&
+                (() => {
+                  const d = buildSleekArrowPath(
+                    draftArrow.x1 * previewSize.w,
+                    draftArrow.y1 * previewSize.h,
+                    draftArrow.x2 * previewSize.w,
+                    draftArrow.y2 * previewSize.h,
+                    1.3
+                  );
+                  return d ? (
+                    <path
+                      d={d}
+                      fill={myAccentHex}
+                      fillOpacity="0.88"
+                      stroke="rgba(255,255,255,0.65)"
+                      strokeWidth="0.9"
+                      strokeLinejoin="round"
+                      filter="url(#pip-arrow-shadow)"
+                    />
+                  ) : null;
+                })()}
+            </svg>
+          </div>
+
+          <div className="text-[11px] text-[var(--text-muted)] text-center">
+            {editTool === 'arrow'
+              ? 'Проведите мышкой по фото, чтобы указать стрелкой'
+              : 'Перетащите фото, чтобы навести зум на объект'}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={onCancelAnnotate} className="btn-glass py-2 px-3 text-xs">
+              Отмена
+            </button>
+            <button
+              type="button"
+              disabled={savingAnnotate}
+              onClick={handleSaveAnnotated}
+              className="btn-primary py-2 px-3 text-xs"
+            >
+              {savingAnnotate ? 'Сохраняем…' : 'Сохранить кадр'}
+            </button>
+          </div>
+        </div>
+      ) : pendingReplace ? (
         <div className="space-y-2.5">
           <div className="flex items-center gap-1.5 text-[13px] font-bold">
             <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-amber-400' : 'text-blue-600'}`} />
@@ -280,8 +635,7 @@ export function FloatingWidgetContent({
                 </span>
               </div>
 
-              {/* Vertical full-text list so long multi-word targets fit cleanly! */}
-              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5 overscroll-contain">
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5 overscroll-contain">
                 {activeTargets.map((t, idx) => {
                   const isDone = myCapturedMap.has(t.id);
                   const isSelected = selectedTargetId === t.id;
@@ -334,24 +688,36 @@ export function FloatingWidgetContent({
             </div>
           )}
 
-          {/* Primary Action */}
+          {/* Primary Capture Row: 1-click instant capture OR Capture + Zoom/Arrow! */}
           <div className="space-y-1">
             {hasStream ? (
-              <button
-                type="button"
-                disabled={selectedLockedByOther}
-                onClick={onCaptureClick}
-                className="btn-primary w-full py-2.5 px-4 text-[13px] inline-flex items-center justify-center gap-2"
-              >
-                <Camera className="w-4 h-4" />
-                <span>
-                  {selectedLockedByOther
-                    ? 'Клетка занята — выберите другую'
-                    : selectedSub
-                      ? 'Переснять кадр'
-                      : 'Снять кадр'}
-                </span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={selectedLockedByOther}
+                  onClick={onCaptureClick}
+                  className="btn-primary flex-1 py-2.5 px-4 text-[13px] inline-flex items-center justify-center gap-2"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>
+                    {selectedLockedByOther
+                      ? 'Клетка занята'
+                      : selectedSub
+                        ? 'Переснять кадр'
+                        : 'Снять кадр'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedLockedByOther}
+                  onClick={onCaptureWithAnnotateClick}
+                  className="btn-glass py-2.5 px-3 text-xs inline-flex items-center gap-1 shrink-0"
+                  title="Снять кадр, приблизить и отметить стрелкой перед отправкой"
+                >
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <span>Стрелка</span>
+                </button>
+              </div>
             ) : (
               <button
                 type="button"
@@ -417,7 +783,7 @@ export function FloatingWidgetContent({
             </div>
           </div>
 
-          {/* Live Friends (slightly larger, clearer typography) */}
+          {/* Live Friends */}
           <div className={`pt-2.5 border-t space-y-2 ${isDark ? 'border-white/[0.08]' : 'border-slate-300/60'}`}>
             <div className="text-xs font-semibold text-[var(--text-muted)]">Друзья</div>
             {otherPlayers.length === 0 ? (

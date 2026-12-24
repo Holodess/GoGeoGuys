@@ -11,8 +11,10 @@ import {
   RoomSettings,
   RoomState,
   SlideAnnotation,
+  SlideViewState,
   SlideVoteState,
   Submission,
+  SubmissionAnnotationDraft,
   TargetItem,
   TargetMvpAward
 } from './types.js';
@@ -581,7 +583,12 @@ export class RoomManager {
 
   submitPhoto(
     socketId: string,
-    payload: { targetId: string; imageDataUrl: string; location: LocationInfo }
+    payload: {
+      targetId: string;
+      imageDataUrl: string;
+      location: LocationInfo;
+      initialAnnotations?: SubmissionAnnotationDraft[];
+    }
   ): { room: RoomState; notice?: string } | { error: string } {
     const ctx = this.getBySocket(socketId);
     if (!ctx || ctx.room.phase !== 'hunting') return { error: 'Фаза поиска не активна' };
@@ -625,6 +632,23 @@ export class RoomManager {
     );
     const isFreshCapture = existingIdx < 0;
 
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    const safeInitialAnnotations: SubmissionAnnotationDraft[] | undefined = Array.isArray(
+      payload.initialAnnotations
+    )
+      ? payload.initialAnnotations
+          .slice(0, 10)
+          .filter((a) => a && Number.isFinite(a.x1) && Number.isFinite(a.y1))
+          .map((a) => ({
+            kind: a.kind === 'pin' ? 'pin' : 'arrow',
+            x1: clamp01(a.x1),
+            y1: clamp01(a.y1),
+            ...(a.kind !== 'pin' && typeof a.x2 === 'number' && typeof a.y2 === 'number'
+              ? { x2: clamp01(a.x2), y2: clamp01(a.y2) }
+              : {})
+          }))
+      : undefined;
+
     const sub: Submission = {
       id: existingIdx >= 0 ? room.submissions[existingIdx].id : uid(),
       targetId: payload.targetId,
@@ -632,7 +656,10 @@ export class RoomManager {
       imageDataUrl: payload.imageDataUrl,
       location: safeLocation,
       capturedAt: now,
-      elapsedSec
+      elapsedSec,
+      ...(safeInitialAnnotations && safeInitialAnnotations.length > 0
+        ? { initialAnnotations: safeInitialAnnotations }
+        : {})
     };
 
     if (existingIdx >= 0) {
@@ -740,6 +767,18 @@ export class RoomManager {
         .sort((a, b) => a.capturedAt - b.capturedAt);
 
       for (const sub of subsForTarget) {
+        const subAuthor = room.players.find((p) => p.id === sub.playerId);
+        const seedAnnotations: SlideAnnotation[] = (sub.initialAnnotations || []).map((a) => ({
+          id: uid(),
+          authorId: sub.playerId,
+          authorName: subAuthor?.name || 'Игрок',
+          authorColor: subAuthor?.avatarColor || AVATAR_GRADIENTS[0],
+          kind: a.kind,
+          x1: a.x1,
+          y1: a.y1,
+          ...(typeof a.x2 === 'number' && typeof a.y2 === 'number' ? { x2: a.x2, y2: a.y2 } : {}),
+          createdAt: sub.capturedAt
+        }));
         newSlides.push({
           slideId: uid(),
           submissionId: sub.id,
@@ -747,7 +786,8 @@ export class RoomManager {
           playerId: sub.playerId,
           votes: {},
           mvpVoters: [],
-          annotations: []
+          annotations: seedAnnotations,
+          sharedView: { zoom: 1, panX: 0, panY: 0 }
         });
       }
     }
@@ -873,6 +913,26 @@ export class RoomManager {
     } else {
       slide.annotations = [];
     }
+    ctx.room.lastActivityAt = Date.now();
+    return ctx.room;
+  }
+
+  setSlideView(
+    socketId: string,
+    payload: { slideId: string; zoom: number; panX: number; panY: number }
+  ): RoomState | null {
+    const ctx = this.getBySocket(socketId);
+    if (!ctx || ctx.room.phase !== 'voting') return null;
+    if (ctx.room.hostId !== ctx.player.id) return null;
+    const slide = ctx.room.slides.find((s) => s.slideId === payload.slideId);
+    if (!slide) return null;
+
+    const zoom = Number.isFinite(payload.zoom) ? Math.max(1, Math.min(4, Math.round(payload.zoom * 100) / 100)) : 1;
+    const panX = Number.isFinite(payload.panX) ? Math.max(-1, Math.min(1, payload.panX)) : 0;
+    const panY = Number.isFinite(payload.panY) ? Math.max(-1, Math.min(1, payload.panY)) : 0;
+
+    const view: SlideViewState = zoom <= 1 ? { zoom: 1, panX: 0, panY: 0 } : { zoom, panX, panY };
+    slide.sharedView = view;
     ctx.room.lastActivityAt = Date.now();
     return ctx.room;
   }

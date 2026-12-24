@@ -5,6 +5,7 @@ import {
   Copy,
   Dices,
   Globe,
+  HelpCircle,
   LayoutGrid,
   Lightbulb,
   List,
@@ -18,6 +19,7 @@ import { BingoSize, PackId, RoomSettings, RoomState, ThemeMode } from '../types'
 import { GEO_COUNTRIES, GEO_REGIONS, getGeoLabel, TARGET_PACKS } from '../lib/geoCatalog';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { HowToPlayModal } from '../components/HowToPlayModal';
 
 interface LobbyScreenProps {
   room: RoomState;
@@ -101,6 +103,7 @@ export function LobbyScreen({
   const [newTarget, setNewTarget] = useState('');
   const [ideaText, setIdeaText] = useState('');
   const [copied, setCopied] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
 
   const isDark = theme === 'dark';
   const isHost = room.hostId === playerId;
@@ -220,6 +223,15 @@ export function LobbyScreen({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowGuide(true)}
+              className="btn-glass px-3 py-2 text-xs inline-flex items-center gap-1.5"
+              title="Инструкция — как играть"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Как играть</span>
+            </button>
             <button
               type="button"
               onClick={handleCopyInvite}
@@ -1027,6 +1039,8 @@ export function LobbyScreen({
           </div>
         </div>
       </div>
+
+      <HowToPlayModal open={showGuide} theme={theme} onClose={() => setShowGuide(false)} />
     </div>
   );
 }

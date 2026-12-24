@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Flag,
   Globe,
+  HelpCircle,
   Link2,
   Lock,
   MapPin,
@@ -15,7 +16,7 @@ import {
   RefreshCw,
   Upload
 } from 'lucide-react';
-import { LocationInfo, RoomState, ThemeMode } from '../types';
+import { LocationInfo, RoomState, SubmissionAnnotationDraft, ThemeMode } from '../types';
 import {
   compressToWebP,
   detectLocationFromCanvas,
@@ -30,8 +31,13 @@ import { getCompletedLinesForIndices } from '../lib/bingo';
 import { getPipWindow, openGoogleMapsTab, playCountdownBeep, setPipWindow } from '../lib/windowBridge';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
-import { FloatingWidgetContent, PendingReplaceData } from '../components/FloatingWidgetContent';
+import {
+  FloatingWidgetContent,
+  PendingAnnotateData,
+  PendingReplaceData
+} from '../components/FloatingWidgetContent';
 import { ConfirmReplaceModal } from '../components/ConfirmReplaceModal';
+import { HowToPlayModal } from '../components/HowToPlayModal';
 
 interface HuntScreenProps {
   room: RoomState;
@@ -39,7 +45,12 @@ interface HuntScreenProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   onSetActiveTarget: (targetId: string) => void;
-  onSubmitPhoto: (payload: { targetId: string; imageDataUrl: string; location: LocationInfo }) => void;
+  onSubmitPhoto: (payload: {
+    targetId: string;
+    imageDataUrl: string;
+    location: LocationInfo;
+    initialAnnotations?: SubmissionAnnotationDraft[];
+  }) => void;
   onFinishEarly: () => void;
   onHostForceEnd: () => void;
   notice: string | null;
@@ -115,6 +126,8 @@ export function HuntScreen({
   const [linkInput, setLinkInput] = useState('');
   const [pipContainer, setPipContainer] = useState<HTMLElement | null>(() => getPipWindow().mount);
   const [pendingReplace, setPendingReplace] = useState<PendingReplaceData | null>(null);
+  const [pendingAnnotate, setPendingAnnotate] = useState<PendingAnnotateData | null>(null);
+  const [showGuide, setShowGuide] = useState(false);
 
   const [countdownNum, setCountdownNum] = useState<number | 'GO' | null>(() => {
     if (room.huntStartedAt && Date.now() - room.huntStartedAt < 6000) {
@@ -213,8 +226,13 @@ export function HuntScreen({
   );
 
   const finalizeSubmit = useCallback(
-    (targetId: string, imageDataUrl: string, location: LocationInfo) => {
-      onSubmitPhoto({ targetId, imageDataUrl, location });
+    (
+      targetId: string,
+      imageDataUrl: string,
+      location: LocationInfo,
+      initialAnnotations?: SubmissionAnnotationDraft[]
+    ) => {
+      onSubmitPhoto({ targetId, imageDataUrl, location, initialAnnotations });
       setLastLocation(location);
       showTempStatus(location.city ? `Кадр сохранён (${location.city})` : 'Кадр сохранён!');
 
@@ -235,7 +253,8 @@ export function HuntScreen({
     async (
       finalImageDataUrl: string,
       rawCanvasForOcr: HTMLCanvasElement | null,
-      targetIdOverride?: string
+      targetIdOverride?: string,
+      openAnnotator = false
     ) => {
       const targetId = targetIdOverride || selectedTargetId || activeTargets[0]?.id;
       if (!targetId) return;
@@ -264,6 +283,16 @@ export function HuntScreen({
         }
       } finally {
         setOcrBusy(false);
+      }
+
+      if (openAnnotator) {
+        setPendingAnnotate({
+          targetId,
+          targetText: target?.text || 'Цель',
+          imageDataUrl: finalImageDataUrl,
+          location: detectedLoc.city ? detectedLoc : existing?.location || emptyLocation()
+        });
+        return;
       }
 
       if (existing) {
@@ -323,22 +352,25 @@ export function HuntScreen({
     }
   }, [showTempStatus]);
 
-  const captureFromStream = useCallback(async () => {
-    const video = videoRef.current;
-    if (!video || !streamRef.current || video.videoWidth === 0) {
-      await bindScreenStream();
-      return;
-    }
-    const rawCanvas = document.createElement('canvas');
-    rawCanvas.width = video.videoWidth;
-    rawCanvas.height = video.videoHeight;
-    const ctx = rawCanvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, rawCanvas.width, rawCanvas.height);
+  const captureFromStream = useCallback(
+    async (openAnnotator = false) => {
+      const video = videoRef.current;
+      if (!video || !streamRef.current || video.videoWidth === 0) {
+        await bindScreenStream();
+        return;
+      }
+      const rawCanvas = document.createElement('canvas');
+      rawCanvas.width = video.videoWidth;
+      rawCanvas.height = video.videoHeight;
+      const ctx = rawCanvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, rawCanvas.width, rawCanvas.height);
 
-    const webp = await compressToWebP(rawCanvas, 1280, { cropGoogleMapsChrome: false });
-    await processCapturedFrame(webp, rawCanvas);
-  }, [bindScreenStream, processCapturedFrame]);
+      const webp = await compressToWebP(rawCanvas, 1280, { cropGoogleMapsChrome: false });
+      await processCapturedFrame(webp, rawCanvas, undefined, openAnnotator);
+    },
+    [bindScreenStream, processCapturedFrame]
+  );
 
   const applyMapsUrlToCurrent = useCallback(
     async (rawUrl: string) => {
@@ -508,10 +540,37 @@ export function HuntScreen({
 
   const confirmReplaceNow = useCallback(() => {
     if (pendingReplace) {
-      finalizeSubmit(pendingReplace.targetId, pendingReplace.newImage, pendingReplace.location);
+      finalizeSubmit(
+        pendingReplace.targetId,
+        pendingReplace.newImage,
+        pendingReplace.location,
+        pendingReplace.initialAnnotations
+      );
       setPendingReplace(null);
     }
   }, [pendingReplace, finalizeSubmit]);
+
+  const handleConfirmAnnotate = useCallback(
+    (finalImageDataUrl: string, annotations: SubmissionAnnotationDraft[]) => {
+      if (!pendingAnnotate) return;
+      const existing = mySubMap.get(pendingAnnotate.targetId);
+      const data = pendingAnnotate;
+      setPendingAnnotate(null);
+      if (existing) {
+        setPendingReplace({
+          targetId: data.targetId,
+          targetText: data.targetText,
+          oldImage: existing.imageDataUrl,
+          newImage: finalImageDataUrl,
+          location: data.location,
+          initialAnnotations: annotations
+        });
+        return;
+      }
+      finalizeSubmit(data.targetId, finalImageDataUrl, data.location, annotations);
+    },
+    [pendingAnnotate, mySubMap, finalizeSubmit]
+  );
 
   const widgetElement = (
     <FloatingWidgetContent
@@ -519,6 +578,8 @@ export function HuntScreen({
       remainingSec={remainingSec}
       settings={settings}
       playerId={playerId}
+      myAvatarColor={me?.avatarColor}
+      isPipMode={Boolean(pipContainer)}
       activeTargets={activeTargets}
       selectedTargetId={selectedTargetId}
       mySubmissions={mySubmissions}
@@ -531,13 +592,17 @@ export function HuntScreen({
       lastLocation={lastLocation}
       shutterFlash={shutterFlash}
       pendingReplace={pipContainer ? pendingReplace : null}
+      pendingAnnotate={pendingAnnotate}
       onSelectTarget={handleSelectTarget}
-      onCaptureClick={captureFromStream}
+      onCaptureClick={() => captureFromStream(false)}
+      onCaptureWithAnnotateClick={() => captureFromStream(true)}
       onBindStream={bindScreenStream}
       onPasteLinkClick={handlePasteLinkClick}
       onUploadFileClick={() => fileInputRef.current?.click()}
       onCancelReplace={() => setPendingReplace(null)}
       onConfirmReplace={confirmReplaceNow}
+      onCancelAnnotate={() => setPendingAnnotate(null)}
+      onConfirmAnnotate={handleConfirmAnnotate}
     />
   );
 
@@ -626,6 +691,14 @@ export function HuntScreen({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowGuide(true)}
+              className="btn-glass px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Как играть</span>
+            </button>
             {isHost && (
               <button
                 type="button"
@@ -727,11 +800,11 @@ export function HuntScreen({
                   </span>
                   <span className="text-xs font-medium text-[var(--text-muted)]">Шаг 2</span>
                 </div>
-                <div className="text-[15px] font-bold leading-snug">Откройте Google Maps</div>
+                <div className="text-[15px] font-bold leading-snug">Откройте Google Maps и спустите человечка</div>
                 <p className="text-[13px] text-[var(--text-muted)] leading-relaxed">
                   {settings.geoScope === 'world'
-                    ? 'Откроется карта мира, а виджет останется прямо поверх неё.'
-                    : `Карта сразу откроется на зоне «${geoLabel}» — виджет останется сверху.`}
+                    ? 'Схватите жёлтого человечка (справа снизу карты) и киньте на синюю дорогу — окажетесь на улице.'
+                    : `Откроется зона «${geoLabel}». Киньте жёлтого человечка (справа снизу) на синюю дорогу и гуляйте!`}
                 </p>
               </div>
               <button
@@ -1079,6 +1152,8 @@ export function HuntScreen({
           onConfirm={confirmReplaceNow}
         />
       )}
+
+      <HowToPlayModal open={showGuide} theme={theme} onClose={() => setShowGuide(false)} />
     </div>
   );
 }

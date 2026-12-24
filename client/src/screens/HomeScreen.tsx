@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { ArrowRight, Compass, Globe, LogIn, Plus, Sparkles } from 'lucide-react';
+import { ArrowRight, Compass, Globe, HelpCircle, LogIn, Plus, Sparkles } from 'lucide-react';
 import { AVATAR_GRADIENTS, ThemeMode } from '../types';
 import { Avatar } from '../components/Avatar';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { HowToPlayModal } from '../components/HowToPlayModal';
 
 interface HomeScreenProps {
   initialRoomCode: string;
@@ -31,6 +32,7 @@ export function HomeScreen({
   const [color, setColor] = useState(initialColor);
   const [roomCode, setRoomCode] = useState(initialRoomCode);
   const [tab, setTab] = useState<'create' | 'join'>(initialRoomCode ? 'join' : 'create');
+  const [showGuide, setShowGuide] = useState(false);
 
   const isDark = theme === 'dark';
   const canProceed = name.trim().length >= 1 && !loading;
@@ -62,7 +64,17 @@ export function HomeScreen({
             <div className="text-xs text-[var(--text-muted)]">Фотоохота по всей планете</div>
           </div>
         </div>
-        <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowGuide(true)}
+            className="btn-glass px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            <span>Как играть</span>
+          </button>
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+        </div>
       </header>
 
       {/* Main Content */}
@@ -91,9 +103,9 @@ export function HomeScreen({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
             {[
-              { step: '01', title: 'Лобби', desc: 'Собираете друзей и список целей' },
-              { step: '02', title: 'Охота', desc: 'Ищете в Street View и жмёте «Снять»' },
-              { step: '03', title: 'Оценка', desc: 'Ставите Зачёт / Незачёт и MVP' }
+              { step: '01', title: 'Лобби', desc: 'Выбираете режим, страну и паки целей' },
+              { step: '02', title: 'Улицы 360°', desc: 'Кидаете жёлтого человечка на карту и снимаете кадр' },
+              { step: '03', title: 'Оценка', desc: 'Ставите Зачёт, стрелочки и выбираете MVP' }
             ].map((item) => (
               <div key={item.step} className="sub-panel p-3.5 space-y-1">
                 <div className={`text-xs font-mono-num font-bold ${isDark ? 'text-amber-400' : 'text-blue-600'}`}>
@@ -239,6 +251,8 @@ export function HomeScreen({
       <footer className="app-container mx-auto text-center text-xs text-[var(--text-muted)]">
         GoGeoGuys • Скриншоты сжимаются в WebP и удаляются автоматически после закрытия комнаты
       </footer>
+
+      <HowToPlayModal open={showGuide} theme={theme} onClose={() => setShowGuide(false)} />
     </div>
   );
 }
